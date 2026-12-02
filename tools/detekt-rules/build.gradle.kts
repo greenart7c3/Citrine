@@ -12,6 +12,7 @@ kotlin {
 
 tasks.test {
     useJUnit()
+    maxHeapSize = "512m"
 }
 
 dependencies {

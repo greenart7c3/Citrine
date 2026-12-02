@@ -27,21 +27,21 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.gradle/caches
-          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*') }}
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             ${{ runner.os }}-gradle-
 
       - name: Linter (gradle)
-        run: ./gradlew ktlintCheck detektAll --no-daemon
+        run: ./gradlew ktlintCheck detektAll
 
       - name: Android Lint (gradle)
-        run: ./gradlew lint --no-daemon
+        run: ./gradlew lint
 
       - name: Test (gradle)
-        run: ./gradlew test --no-daemon
+        run: ./gradlew test
 
       - name: Coverage (gradle)
-        run: ./gradlew koverXmlReport koverHtmlReport :app:koverVerify --no-daemon
+        run: ./gradlew koverXmlReport koverHtmlReport :app:koverVerify
 
       - name: Upload coverage
         if: always()
@@ -55,7 +55,11 @@ jobs:
         if: ${{ always() }} # IMPORTANT: run Android Test Report regardless
 
       - name: Build APK (gradle)
-        run: ./gradlew assembleDebug --no-daemon
+        run: ./gradlew assembleDebug
+
+      - name: Stop Gradle daemons before cache save
+        if: always()
+        run: ./gradlew --stop
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

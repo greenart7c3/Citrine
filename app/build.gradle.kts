@@ -106,6 +106,10 @@ android {
         // Crash-report assembly reads Build.*, Debug.getNativeHeap* and file sizes; returning
         // defaults instead of throwing keeps those paths unit-testable on the JVM.
         unitTests.isReturnDefaultValues = true
+        unitTests.all {
+            it.maxHeapSize = "1024m"
+            it.jvmArgs("-XX:SoftRefLRUPolicyMSPerMB=1")
+        }
     }
 
     packaging {
@@ -130,6 +134,12 @@ android {
     }
 }
 
+androidComponents {
+    beforeVariants { variantBuilder ->
+        variantBuilder.deviceTests.values.forEach { it.enable = false }
+    }
+}
+
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
@@ -141,7 +151,12 @@ kotlin {
 }
 
 composeCompiler {
-    reportsDestination = layout.buildDirectory.dir("compose_compiler")
+    if (providers.gradleProperty("composeCompilerReports").orNull == "true") {
+        reportsDestination = layout.buildDirectory.dir("compose_compiler")
+    }
+    if (providers.gradleProperty("composeCompilerMetrics").orNull == "true") {
+        metricsDestination = layout.buildDirectory.dir("compose_compiler")
+    }
 }
 
 // AGP generates BuildConfig as Java, which detekt cannot read (it parses only
@@ -204,12 +219,8 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
-    androidTestImplementation(libs.androidx.junit)
-    androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(platform(libs.androidx.compose.bom))
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.jackson.module.kotlin)
-    implementation(libs.androidx.core.ktx)
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.cio)
     implementation(libs.ktor.server.websockets)
@@ -224,7 +235,6 @@ dependencies {
     }
     implementation(libs.androidx.room.runtime)
     implementation(libs.room.ktx)
-    annotationProcessor(libs.room.compiler)
     ksp(libs.room.compiler)
     implementation(libs.okhttp)
     implementation(libs.storage)

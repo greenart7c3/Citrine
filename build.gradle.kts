@@ -54,8 +54,9 @@ val unusedCode = tasks.register<JavaExec>("unusedCode") {
     description = "Fails on non-private declarations nothing references and on unused catch parameters."
     classpath = unusedCodeTool
     mainClass.set("com.greenart7c3.citrine.tools.unused.MainKt")
-    val root = rootDir
-    args(listOf(root.absolutePath) + unusedCodeModules + "--" + unusedCodeTokenDirs)
+    workingDir = rootDir
+    maxHeapSize = "512m"
+    args(listOf(".") + unusedCodeModules + "--" + unusedCodeTokenDirs)
     inputs.files(
         (unusedCodeModules + unusedCodeTokenDirs).map { dir ->
             fileTree(dir) {
@@ -68,6 +69,7 @@ val unusedCode = tasks.register<JavaExec>("unusedCode") {
     ).withPropertyName("sources").withPathSensitivity(PathSensitivity.RELATIVE)
     val marker = layout.buildDirectory.file("unused-code/ok")
     outputs.file(marker).withPropertyName("marker")
+    outputs.cacheIf { true }
     doLast {
         marker.get().asFile.writeText("")
     }
@@ -186,9 +188,10 @@ subprojects {
         // check every module but the one that builds them.
         val usesCitrineRules = project.path != ":detekt-rules"
         if (usesCitrineRules) {
-            dependencies.add("detektPlugins", project(":detekt-rules"))
+            dependencies.add("detektPlugins", dependencies.project(":detekt-rules"))
         }
         extensions.configure<dev.detekt.gradle.extensions.DetektExtension> {
+            parallel.set(true)
             source.setFrom("src")
             baseline.set(baselineFile)
             // A rule set's config (compose.yml, citrine.yml) is only valid where
@@ -224,21 +227,6 @@ subprojects {
             // Deprecations, needless null checks, unused expressions and the like
             // fail the build; suppress one at its site when it is deliberate.
             allWarningsAsErrors.set(true)
-            val buildDirPath = project.layout.buildDirectory.get().asFile.absolutePath
-            if (project.findProperty("composeCompilerReports") == "true") {
-                freeCompilerArgs.addAll(
-                    "-P",
-                    "plugin:androidx.compose.compiler.plugins.kotlin:reportsDestination=" +
-                        buildDirPath + "/compose_compiler",
-                )
-            }
-            if (project.findProperty("composeCompilerMetrics") == "true") {
-                freeCompilerArgs.addAll(
-                    "-P",
-                    "plugin:androidx.compose.compiler.plugins.kotlin:metricsDestination=" +
-                        buildDirPath + "/compose_compiler",
-                )
-            }
         }
     }
 }

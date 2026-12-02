@@ -14,12 +14,6 @@ import org.junit.Test
  * The target layering is described in docs/architecture.md.
  */
 class ArchitectureTest {
-    private val scope = Konsist.scopeFromProject()
-
-    private val appMain = scope.files.filter { it.moduleName == "app" && it.isProduction() }
-
-    private fun KoFileDeclaration.isProduction(): Boolean = path.replace('\\', '/').contains("/src/main/")
-
     private fun KoFileDeclaration.relativePath(): String {
         val normalized = path.replace('\\', '/')
         return normalized.substringAfter("/com/greenart7c3/citrine/", normalized)
@@ -117,6 +111,12 @@ class ArchitectureTest {
     private fun String.isComposeUiAndNotText(): Boolean = startsWith("androidx.compose.ui.") && !startsWith("androidx.compose.ui.text.")
 
     private companion object {
+        val scope by lazy { Konsist.scopeFromProject() }
+
+        val appMain by lazy { scope.files.filter { it.moduleName == "app" && it.isProduction() } }
+
+        fun KoFileDeclaration.isProduction(): Boolean = path.replace('\\', '/').contains("/src/main/")
+
         val databaseOrDaoCallEvenWithoutImport = Regex("""\.(\w*D|d)aos?\(|\bget(History|Log)?Database\(""")
 
         val databaseInUi = emptySet<String>()

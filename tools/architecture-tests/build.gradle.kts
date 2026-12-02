@@ -15,9 +15,16 @@ kotlin {
 
 tasks.test {
     useJUnit()
-    // The sources are read from disk, not from this module's inputs, so Gradle
-    // would otherwise skip the tests whenever only the app changed.
-    outputs.upToDateWhen { false }
+    maxHeapSize = "512m"
+    // Track every Kotlin source file the Konsist tests inspect so the task
+    // re-runs on source changes while staying up-to-date and cacheable otherwise.
+    inputs.files(
+        rootProject.fileTree("app/src") { include("**/*.kt") },
+        rootProject.fileTree("tools") {
+            include("**/src/**/*.kt")
+            exclude("**/build/**")
+        },
+    ).withPropertyName("repoKotlinSources").withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 dependencies {
