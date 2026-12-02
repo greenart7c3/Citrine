@@ -15,21 +15,22 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'temurin'
           java-version: 21
 
-      - name: Cache gradle
-        uses: actions/cache@v4
+      # Sole cache writer (on master); PRs are read-only by default.
+      # Disable setup-gradle's cache-cleanup (which strips plugin markers from
+      # modules-2/files-2.1 on alternate runs); Gradle's own init script bounds
+      # build-cache-1 and stale transforms on master instead.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          path: ~/.gradle/caches
-          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-
+          cache-cleanup: never
 
       - name: Linter (gradle)
         run: ./gradlew ktlintCheck detektAll
@@ -45,30 +46,33 @@ jobs:
 
       - name: Upload coverage
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Coverage report
           path: build/reports/kover
 
       - name: Android Test Report
-        uses: asadmansr/android-test-report-action@v1.2.0
+        uses: asadmansr/android-test-report-action@384cd31388782f4106dc4a1b37eea2ff02e0aad7 # v1.2.0
         if: ${{ always() }} # IMPORTANT: run Android Test Report regardless
 
       - name: Build APK (gradle)
-        run: ./gradlew assembleDebug
-
-      - name: Stop Gradle daemons before cache save
-        if: always()
-        run: ./gradlew --stop
+        env:
+          IS_DEFAULT_BRANCH: ${{ github.ref_name == github.event.repository.default_branch }}
+        run: |
+          if [ "$IS_DEFAULT_BRANCH" = "true" ]; then
+            ./gradlew assembleDebug --no-daemon --init-script .github/gradle/ci-cache-retention.init.gradle
+          else
+            ./gradlew assembleDebug
+          fi
 
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Debug APK
           path: app/build/outputs/apk/debug/app-universal-debug.apk
 
       - name: Upload Test Results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Build Reports
           path: app/build/reports
