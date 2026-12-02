@@ -163,7 +163,7 @@ class CustomWebSocketServer(
         EventTooLarge({ CommandResult.invalid(it, "invalid: event too large (max ${Settings.maxEventSize} characters of content)") }),
     }
 
-    suspend fun verifyEvent(event: Event, connection: Connection?, shouldVerify: Boolean, fromAggregator: Boolean = false): VerificationResult = verifier.verify(event, connection, shouldVerify, fromAggregator)
+    private suspend fun verifyEvent(event: Event, connection: Connection?, shouldVerify: Boolean, fromAggregator: Boolean = false): VerificationResult = verifier.verify(event, connection, shouldVerify, fromAggregator)
 
     suspend fun innerProcessEvent(event: Event, connection: Connection?, shouldVerify: Boolean = true, fromAggregator: Boolean = false): VerificationResult {
         val result = verifyEvent(event, connection, shouldVerify, fromAggregator)
@@ -293,8 +293,6 @@ class CustomWebSocketServer(
                     respondRelayRoot(call, context)
                 }
             }
-
-            contentProviderApiRoutes(context.contentResolver, objectMapper)
 
             post("/") {
                 Nip86Handler.handle(call, appDatabase, context)

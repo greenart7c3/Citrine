@@ -43,7 +43,7 @@ object EventSubscription {
     /**
      * Hands the registry the app scope, the exception handler of each subscription's
      * scope and the out-of-memory report sink. Called once from [com.greenart7c3.citrine.Citrine]'s
-     * constructor, before the ContentProvider or the relay can store an event.
+     * constructor, before the relay can store an event.
      */
     fun install(
         appScope: CoroutineScope,

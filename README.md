@@ -9,7 +9,6 @@ Citrine is a nostr relay for android. It allows any nostr client that supports A
 - [x] Export only events from your account
 - [x] Manage the relay (port, icon, user, start, stop)
 - [x] Broadcast events after coming back online
-- [x] Add content resolvers
 
 # Download
 

@@ -11,7 +11,7 @@ as Amber (`docs/architecture.md` there).
 ### Modules
 
 ```
-:app                  Android app: relay server (Ktor), Room, foreground service, ContentProvider, UI (Compose)
+:app                  Android app: relay server (Ktor), Room, foreground service, UI (Compose)
 :architecture-tests   Konsist rules for the layering below (test-only module)
 :unused-code          cross-module "nothing references this" checker (build-only)
 :detekt-rules         Citrine's own detekt rules (NoComments)
@@ -27,8 +27,8 @@ Every event, whichever way it arrives, converges on
 (`EventSubscription.executeAll()`):
 
 1. WebSocket `EVENT` from a client → `CustomWebSocketServer`
-2. Events fetched from other relays (`RelayAggregator`, `EventDownloader`), the
-   ContentProvider, Pokey broadcasts (`PokeyReceiver`) and the UI (`HomeViewModel`,
+2. Events fetched from other relays (`RelayAggregator`, `EventDownloader`),
+   Pokey broadcasts (`PokeyReceiver`) and the UI (`HomeViewModel`,
    `ContactsScreen`) → `CustomWebSocketService.server?.innerProcessEvent(...)`
 3. NIP-29 group events the relay signs itself (`GroupManager`, `Nip29Handler`)
    → `server.innerProcessEvent(...)`
@@ -38,8 +38,7 @@ Bulk imports and downloads (`HomeViewModel`, `HomeScreen`,
 `Citrine.isImportingEvents`, which blocks concurrent database mutations.
 
 Reads go through `EventRepository` (raw SQL from `EventFilter`s, by design) for
-`REQ`/`COUNT`, and through `CitrineContentProvider` for IPC, which mirrors
-`SubscriptionManager`'s NIP-42 filtering.
+`REQ`/`COUNT`.
 
 ### The dependency container
 

@@ -123,7 +123,6 @@ class ArchitectureTest {
 
         val contextCitrineUsers = setOf(
             "MainActivity.kt",
-            "provider/CitrineContentProvider.kt",
             "service/ClipboardReceiver.kt",
             "service/EventBroadcastWorker.kt",
             "service/WebSocketServerService.kt",
