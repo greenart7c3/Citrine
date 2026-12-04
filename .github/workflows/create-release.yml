@@ -30,7 +30,9 @@ jobs:
         run: |
           set -euo pipefail
           find app/src/main/jniLibs -type f -name 'libcitrine_arti.so' | sort | xargs sha256sum > /tmp/arti-committed.sha256
+          set +o pipefail
           yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+          set -o pipefail
           cargo install cargo-ndk --version 4.1.2 --locked
           tools/arti/build.sh
           sha256sum -c /tmp/arti-committed.sha256
