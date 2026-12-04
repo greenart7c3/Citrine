@@ -57,7 +57,7 @@ object NegentropyHandler {
         appDatabase: AppDatabase,
         objectMapper: ObjectMapper,
     ): String? = when {
-        EventRepository.countQuery(appDatabase, filter) > MAX_EVENTS -> objectMapper.writeValueAsString(
+        EventRepository.countQuery(appDatabase, filter, excludePrivateKinds = connection.users.isEmpty()) > MAX_EVENTS -> objectMapper.writeValueAsString(
             listOf("NEG-ERR", subId, "blocked: query too big", MAX_EVENTS),
         )
 
@@ -67,19 +67,30 @@ object NegentropyHandler {
     }
 
     private suspend fun buildStorage(connection: Connection, filter: EventFilter, appDatabase: AppDatabase): StorageVector {
-        val idSetCouldRevealPrivateGroupEvents = GroupManager.hasPrivateGroups()
+        val unauthenticated = connection.users.isEmpty()
+        val needsPerEventGate = GroupManager.hasPrivateGroups() ||
+            (!unauthenticated && AuthGate.filterCouldMatchPrivateEvents(filter))
         return StorageVector().apply {
-            if (idSetCouldRevealPrivateGroupEvents) {
-                EventRepository.batchedQuery(appDatabase, filter, null) { batch ->
+            if (needsPerEventGate) {
+                EventRepository.batchedQuery(
+                    appDatabase,
+                    filter,
+                    null,
+                    excludePrivateKinds = unauthenticated,
+                ) { batch ->
                     for (row in batch) {
                         val event = row.toEvent()
-                        if (GroupManager.canRead(event, connection)) {
+                        if (AuthGate.canRead(event, connection)) {
                             insert(event.createdAt, event.id)
                         }
                     }
                 }
             } else {
-                EventRepository.batchedIdsAndCreatedAt(appDatabase, filter) { batch ->
+                EventRepository.batchedIdsAndCreatedAt(
+                    appDatabase,
+                    filter,
+                    excludePrivateKinds = unauthenticated,
+                ) { batch ->
                     batch.forEach { insert(it.createdAt, it.id) }
                 }
             }

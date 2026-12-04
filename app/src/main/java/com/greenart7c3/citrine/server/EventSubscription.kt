@@ -8,7 +8,6 @@ import com.greenart7c3.citrine.database.EventWithTags
 import com.greenart7c3.citrine.database.toEvent
 import com.greenart7c3.citrine.json.JacksonMapper
 import com.greenart7c3.citrine.logs.Log
-import com.greenart7c3.citrine.server.nip29.GroupManager
 import com.greenart7c3.citrine.utils.isEphemeral
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -73,7 +72,7 @@ object EventSubscription {
                     close(sub.connection, sub.id)
                     continue
                 }
-                if (sub.filters.any { it.test(event) } && GroupManager.canRead(event, sub.connection)) {
+                if (sub.filters.any { it.test(event) } && AuthGate.canRead(event, sub.connection)) {
                     val json = eventJsonStr ?: ENVELOPE_MAPPER.writeValueAsString(event.toJsonObject()).also { eventJsonStr = it }
                     sub.connection.trySend("[\"EVENT\",${sub.escapedId},$json]")
                     sentEvent = true

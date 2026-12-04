@@ -24,7 +24,7 @@ import kotlinx.coroutines.sync.Mutex
 class Connection(
     val session: DefaultWebSocketServerSession,
     appScope: CoroutineScope,
-    var users: MutableSet<HexKey> = mutableSetOf(),
+    var users: MutableSet<HexKey> = ConcurrentHashMap.newKeySet(),
     val authChallenge: String = UUID.randomUUID().toString().substring(0..10),
 ) {
 

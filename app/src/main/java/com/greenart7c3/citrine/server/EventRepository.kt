@@ -14,6 +14,7 @@ import com.greenart7c3.citrine.database.TagEntity
 import com.greenart7c3.citrine.json.JacksonMapper
 import com.greenart7c3.citrine.logs.Log
 import com.greenart7c3.citrine.server.nip29.GroupManager
+import com.greenart7c3.citrine.utils.KINDS_PRIVATE_EVENTS
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.utils.TimeUtils
 import java.io.StringWriter
@@ -69,10 +70,11 @@ object EventRepository {
         cursorCreatedAt: Long? = null,
         cursorId: String? = null,
         batchLimit: Int? = null,
+        excludePrivateKinds: Boolean = false,
     ): Pair<String, List<Any>> {
         val sql = QueryParts()
 
-        sql.appendEventFilters(filter)
+        sql.appendEventFilters(filter, excludePrivateKinds)
 
         filter.tags.forEach { tag -> sql.appendTagExists(tag.key, tag.value, filter.kinds) }
 
@@ -121,8 +123,14 @@ object EventRepository {
             params.add(TimeUtils.now())
         }
 
-        fun appendEventFilters(filter: EventFilter) {
+        fun appendEventFilters(filter: EventFilter, excludePrivateKinds: Boolean = false) {
             appendNotExpiredUnderNip40()
+
+            if (excludePrivateKinds) {
+                val placeholders = KINDS_PRIVATE_EVENTS.joinToString(",") { "?" }
+                appendWhere("EventEntity.kind NOT IN ($placeholders)")
+                params.addAll(KINDS_PRIVATE_EVENTS)
+            }
 
             filter.since?.let {
                 appendWhere("EventEntity.createdAt >= ?")
@@ -229,8 +237,9 @@ object EventRepository {
     fun countQuery(
         database: AppDatabase,
         filter: EventFilter,
+        excludePrivateKinds: Boolean = false,
     ): Int {
-        val query = createQuery(filter, SelectMode.COUNT)
+        val query = createQuery(filter, SelectMode.COUNT, excludePrivateKinds = excludePrivateKinds)
 
         val rawSql = SimpleSQLiteQuery(query.first, query.second.toTypedArray())
         return database.eventDao().count(rawSql)
@@ -266,6 +275,7 @@ object EventRepository {
         filter: EventFilter,
         clientLimit: Int?,
         awaitRoom: suspend () -> Unit = {},
+        excludePrivateKinds: Boolean = false,
         onBatch: suspend (List<EventWithTags>) -> Unit,
     ): Int {
         var sent = 0
@@ -277,7 +287,14 @@ object EventRepository {
             val effective = minOf(QUERY_BATCH_SIZE, clientLimit?.let { it - sent } ?: Int.MAX_VALUE)
             if (effective <= 0) break
 
-            val query = createQuery(filter, SelectMode.IDS_AND_CREATED_AT, cursorCreatedAt, cursorId, effective)
+            val query = createQuery(
+                filter,
+                SelectMode.IDS_AND_CREATED_AT,
+                cursorCreatedAt,
+                cursorId,
+                effective,
+                excludePrivateKinds = excludePrivateKinds,
+            )
             val page = database.eventDao().getIdsAndCreatedAt(SimpleSQLiteQuery(query.first, query.second.toTypedArray()))
             if (page.isEmpty()) break
 
@@ -548,12 +565,20 @@ object EventRepository {
     suspend fun batchedIdsAndCreatedAt(
         database: AppDatabase,
         filter: EventFilter,
+        excludePrivateKinds: Boolean = false,
         onBatch: (List<IdAndCreatedAt>) -> Unit,
     ) {
         var cursorCreatedAt: Long? = null
         var cursorId: String? = null
         while (true) {
-            val query = createQuery(filter, SelectMode.IDS_AND_CREATED_AT, cursorCreatedAt, cursorId, QUERY_BATCH_SIZE)
+            val query = createQuery(
+                filter,
+                SelectMode.IDS_AND_CREATED_AT,
+                cursorCreatedAt,
+                cursorId,
+                QUERY_BATCH_SIZE,
+                excludePrivateKinds = excludePrivateKinds,
+            )
             val rawSql = SimpleSQLiteQuery(query.first, query.second.toTypedArray())
             val batch = database.eventDao().getIdsAndCreatedAt(rawSql)
             if (batch.isEmpty()) break
@@ -582,27 +607,35 @@ object EventRepository {
         subscription: Subscription,
         filter: EventFilter,
     ) {
-        val applyNip29Gate = GroupManager.hasPrivateGroups()
+        val unauthenticated = subscription.connection.users.isEmpty()
+        val applyPerEventGate = GroupManager.hasPrivateGroups() ||
+            (!unauthenticated && AuthGate.filterCouldMatchPrivateEvents(filter))
 
         val sent = if (filter.searchKeywords.isNotEmpty()) {
-            val query = createQuery(filter, SelectMode.IDS_AND_CREATED_AT)
+            val query = createQuery(filter, SelectMode.IDS_AND_CREATED_AT, excludePrivateKinds = unauthenticated)
             val ids = subscription.appDatabase.eventDao()
                 .getIdsAndCreatedAt(SimpleSQLiteQuery(query.first, query.second.toTypedArray()))
                 .map { it.id }
             emitByIds(subscription.appDatabase, ids, awaitRoom = subscription.connection::awaitQueueRoom) { batch ->
                 stopIfClosed(subscription.connection)
                 for (dbEvent in batch) {
-                    if (applyNip29Gate && !GroupManager.canRead(dbEvent, subscription.connection)) {
+                    if (applyPerEventGate && !AuthGate.canRead(dbEvent, subscription.connection)) {
                         continue
                     }
                     subscription.connection.send(dbEvent.toEventFrame(subscription.escapedId))
                 }
             }
         } else {
-            batchedQuery(subscription.appDatabase, filter, filter.limit, awaitRoom = subscription.connection::awaitQueueRoom) { batch ->
+            batchedQuery(
+                subscription.appDatabase,
+                filter,
+                filter.limit,
+                awaitRoom = subscription.connection::awaitQueueRoom,
+                excludePrivateKinds = unauthenticated,
+            ) { batch ->
                 stopIfClosed(subscription.connection)
                 for (dbEvent in batch) {
-                    if (applyNip29Gate && !GroupManager.canRead(dbEvent, subscription.connection)) {
+                    if (applyPerEventGate && !AuthGate.canRead(dbEvent, subscription.connection)) {
                         continue
                     }
                     subscription.connection.send(dbEvent.toEventFrame(subscription.escapedId))

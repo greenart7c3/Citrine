@@ -71,16 +71,28 @@ class SubscriptionManager(
             if (sendClosedIfDenied(filter)) return
 
             try {
-                total += if (GroupManager.hasPrivateGroups()) {
+                val unauthenticated = subscription.connection.users.isEmpty()
+                val needsPerEventGate = GroupManager.hasPrivateGroups() ||
+                    (!unauthenticated && AuthGate.filterCouldMatchPrivateEvents(filter))
+                total += if (needsPerEventGate) {
                     var count = 0
-                    EventRepository.batchedQuery(subscription.appDatabase, filter, null) { batch ->
+                    EventRepository.batchedQuery(
+                        subscription.appDatabase,
+                        filter,
+                        null,
+                        excludePrivateKinds = unauthenticated,
+                    ) { batch ->
                         count += batch.count {
-                            GroupManager.canRead(it, subscription.connection)
+                            AuthGate.canRead(it, subscription.connection)
                         }
                     }
                     count
                 } else {
-                    EventRepository.countQuery(subscription.appDatabase, filter)
+                    EventRepository.countQuery(
+                        subscription.appDatabase,
+                        filter,
+                        excludePrivateKinds = unauthenticated,
+                    )
                 }
             } catch (e: OutOfMemoryError) {
                 failForOutOfMemory(e)
