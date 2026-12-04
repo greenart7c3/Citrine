@@ -152,16 +152,17 @@ internal class EventStore(
             .toHashSet()
         val deletedByE = ids.chunked(500)
             .flatMap { appDatabase.eventDao().getDeletedEventsByIds(it) }
+            .map { it.eventId to it.pubkey }
             .toHashSet()
 
         val candidates = verified.filter {
-            it.id !in existing && it.id !in deletedByE && !it.isEphemeral()
+            it.id !in existing && (it.id to it.pubKey) !in deletedByE && !it.isEphemeral()
         }
 
         val addressableDeleted = HashSet<String>()
         candidates.forEach { e ->
             if (e is AddressableEvent) {
-                val deletions = appDatabase.eventDao().getDeletedEventsByATag(e.address().toValue())
+                val deletions = appDatabase.eventDao().getDeletedEventsByATag(e.address().toValue(), e.pubKey)
                 if (deletions.any { deletedAt -> deletedAt >= e.createdAt }) {
                     addressableDeleted.add(e.id)
                 }
@@ -279,7 +280,7 @@ internal class EventStore(
                     authors = setOf(aTag.pubKeyHex),
                     kinds = setOf(aTag.kind),
                     tags = mapOf("d" to setOf(aTag.dTag)),
-                    until = event.createdAt.toInt(),
+                    until = event.createdAt,
                 ),
             )
 

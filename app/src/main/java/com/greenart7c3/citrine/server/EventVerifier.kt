@@ -171,7 +171,7 @@ internal class EventVerifier(
     }
 
     private suspend fun deletedByAuthorRefusal(event: Event, debugLog: Boolean): VerificationResult? {
-        val deletedEvents = appDatabase.eventDao().getDeletedEvents(event.id)
+        val deletedEvents = appDatabase.eventDao().getDeletedEvents(event.id, event.pubKey)
         if (deletedEvents.isNotEmpty()) {
             if (debugLog) Log.d(Citrine.TAG, "Event deleted ${event.id}")
             return VerificationResult.Deleted
@@ -196,7 +196,7 @@ internal class EventVerifier(
 
     private suspend fun addressDeletedRefusal(event: Event, debugLog: Boolean): VerificationResult? {
         if (event is AddressableEvent) {
-            val events = appDatabase.eventDao().getDeletedEventsByATag(event.address().toValue())
+            val events = appDatabase.eventDao().getDeletedEventsByATag(event.address().toValue(), event.pubKey)
             events.forEach { deletedAt ->
                 if (deletedAt >= event.createdAt) {
                     if (debugLog) Log.d(Citrine.TAG, "Event deleted ${event.id}")
@@ -230,22 +230,11 @@ internal class EventVerifier(
         return null
     }
 
-    private suspend fun taggedAddressOwnerRefusal(event: Event, debugLog: Boolean): VerificationResult? {
+    private fun taggedAddressOwnerRefusal(event: Event, debugLog: Boolean): VerificationResult? {
         event.taggedAddresses().forEach { aTag ->
-            val taggedEvents = EventRepository.query(
-                appDatabase,
-                EventFilter(
-                    authors = setOf(aTag.pubKeyHex),
-                    kinds = setOf(aTag.kind),
-                    tags = mapOf("d" to setOf(aTag.dTag)),
-                    until = event.createdAt.toInt(),
-                ),
-            )
-            taggedEvents.forEach {
-                if (it.event.pubkey != event.pubKey) {
-                    if (debugLog) Log.d(Citrine.TAG, "Tagged event pubkey mismatch ${event.id}")
-                    return VerificationResult.TaggedPubKeyMismatch
-                }
+            if (aTag.pubKeyHex != event.pubKey) {
+                if (debugLog) Log.d(Citrine.TAG, "Tagged address pubkey mismatch ${event.id}")
+                return VerificationResult.TaggedPubKeyMismatch
             }
         }
         return null

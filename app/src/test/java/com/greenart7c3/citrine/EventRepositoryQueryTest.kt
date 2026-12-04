@@ -53,7 +53,7 @@ class EventRepositoryQueryTest {
     @Test
     fun cursorPredicateAndBatchLimitAppendInOrder() {
         val (sql, params) = EventRepository.createQuery(
-            EventFilter(kinds = setOf(1), since = 100),
+            EventFilter(kinds = setOf(1), since = 100L),
             SelectMode.FULL_EVENTS,
             cursorCreatedAt = 500L,
             cursorId = "abc",
@@ -69,7 +69,7 @@ class EventRepositoryQueryTest {
         assertEquals(expirySinceKindThreeCursorParamsAndLimit, params.size)
         val expiry = params[0] as Long
         assertTrue(expiry > 0)
-        assertEquals(100, params[1])
+        assertEquals(100L, params[1])
         assertEquals(1, params[2])
         assertEquals(500L, params[3])
         assertEquals(500L, params[4])

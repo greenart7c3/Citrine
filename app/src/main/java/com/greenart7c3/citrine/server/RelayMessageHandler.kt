@@ -23,7 +23,7 @@ private fun TimeUtils.tenMinutesAhead(): Long {
     return now() + tenMinutes
 }
 
-private fun isUnset(value: Int?): Boolean = value == null || value == 0
+private fun isUnset(value: Long?): Boolean = value == null || value == 0L
 
 private fun EventFilter.isUnbounded(): Boolean = isUnset(since) && isUnset(until) && limit == null
 

@@ -139,7 +139,7 @@ class AuthGatePrivateEventsTest {
         try {
             EventSubscription.subscribe(
                 subscriptionId = "sub-unauth",
-                filters = setOf(EventFilter(since = 0)),
+                filters = setOf(EventFilter(since = 0L)),
                 connection = conn,
                 appDatabase = db,
                 objectMapper = JacksonMapper.mapper,
@@ -153,7 +153,7 @@ class AuthGatePrivateEventsTest {
             rec.sentFrames.clear()
             EventSubscription.subscribe(
                 subscriptionId = "cnt-unauth",
-                filters = setOf(EventFilter(since = 0)),
+                filters = setOf(EventFilter(since = 0L)),
                 connection = conn,
                 appDatabase = db,
                 objectMapper = JacksonMapper.mapper,
@@ -183,7 +183,7 @@ class AuthGatePrivateEventsTest {
         try {
             EventSubscription.subscribe(
                 subscriptionId = "sub-authed",
-                filters = setOf(EventFilter(since = 0)),
+                filters = setOf(EventFilter(since = 0L)),
                 connection = conn,
                 appDatabase = db,
                 objectMapper = JacksonMapper.mapper,
@@ -199,7 +199,7 @@ class AuthGatePrivateEventsTest {
             rec.sentFrames.clear()
             EventSubscription.subscribe(
                 subscriptionId = "cnt-authed",
-                filters = setOf(EventFilter(since = 0)),
+                filters = setOf(EventFilter(since = 0L)),
                 connection = conn,
                 appDatabase = db,
                 objectMapper = JacksonMapper.mapper,

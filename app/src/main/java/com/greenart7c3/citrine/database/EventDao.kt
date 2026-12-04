@@ -298,10 +298,15 @@ interface EventInsertDao {
     }
 }
 
+data class DeletedEventTarget(
+    val eventId: String,
+    val pubkey: String,
+)
+
 interface EventMatchDao {
     @Query(
         """
-        SELECT DISTINCT TagEntity.col1Value
+        SELECT DISTINCT TagEntity.col1Value AS eventId, EventEntity.pubkey AS pubkey
           FROM TagEntity
          INNER JOIN EventEntity ON EventEntity.id = TagEntity.pkEvent
          WHERE EventEntity.kind = 5
@@ -309,7 +314,7 @@ interface EventMatchDao {
            AND TagEntity.col1Value IN (:ids)
         """,
     )
-    suspend fun getDeletedEventsByIds(ids: List<String>): List<String>
+    suspend fun getDeletedEventsByIds(ids: List<String>): List<DeletedEventTarget>
 
     @Query("SELECT id FROM EventEntity WHERE kind = :kind AND pubkey = :pubkey ORDER BY createdAt DESC, id ASC")
     @Transaction
@@ -379,11 +384,12 @@ interface EventMatchDao {
          INNER JOIN TagEntity TagEntity ON EventEntity.id = TagEntity.pkEvent
          WHERE TagEntity.col0Name = 'e'
            AND TagEntity.col1Value = :eTagValue
+           AND EventEntity.pubkey = :pubkey
            AND EventEntity.kind = 5
         """,
     )
     @Transaction
-    suspend fun getDeletedEvents(eTagValue: String): List<String>
+    suspend fun getDeletedEvents(eTagValue: String, pubkey: String): List<String>
 
     @Query(
         """
@@ -392,11 +398,12 @@ interface EventMatchDao {
          INNER JOIN TagEntity TagEntity ON EventEntity.id = TagEntity.pkEvent
          WHERE TagEntity.col0Name = 'a'
            AND TagEntity.col1Value = :aTagValue
+           AND EventEntity.pubkey = :pubkey
            AND EventEntity.kind = 5
         """,
     )
     @Transaction
-    suspend fun getDeletedEventsByATag(aTagValue: String): List<Long>
+    suspend fun getDeletedEventsByATag(aTagValue: String, pubkey: String): List<Long>
 
     /**
      * Group ids whose admins deleted the given event id via a stored kind-9005 moderation

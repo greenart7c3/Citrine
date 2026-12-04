@@ -8,8 +8,8 @@ data class EventFilter(
     val authors: Set<String> = emptySet(),
     val kinds: Set<Int> = emptySet(),
     val tags: Map<String, Set<String>> = emptyMap(),
-    var since: Int? = null,
-    val until: Int? = null,
+    var since: Long? = null,
+    val until: Long? = null,
     val limit: Int? = null,
     val search: String? = null,
 ) : Predicate<Event> {
