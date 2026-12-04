@@ -9,7 +9,7 @@ import com.greenart7c3.citrine.okhttp.HttpClientManager
 import com.greenart7c3.citrine.server.NsiteInfo
 import com.greenart7c3.citrine.server.Settings
 import com.vitorpamplona.quartz.nip01Core.core.Event
-import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.fetchFirst
+import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.relay.client.listeners.RelayConnectionListener
 import com.vitorpamplona.quartz.nip01Core.relay.client.single.IRelayClient
 import com.vitorpamplona.quartz.nip01Core.relay.client.single.newSubId
@@ -21,9 +21,13 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.utils.TimeUtils
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.security.MessageDigest
+import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +61,9 @@ object NsiteManager {
     const val KIND_ROOT_SITE = 15128
     const val KIND_NAMED_SITE = 35128
     private const val KIND_SERVER_LIST = 10063
+    private const val MAX_BLOB_BYTES = 16L * 1024 * 1024
+    private const val BLOB_CALL_TIMEOUT_SECONDS = 60L
+    private const val STREAM_BUFFER_BYTES = 8 * 1024
     private val NSITE_KINDS = listOf(KIND_ROOT_SITE, KIND_NAMED_SITE)
 
     private const val BATCH_FETCH_TIMEOUT_MS = 15_000L
@@ -267,7 +274,8 @@ object NsiteManager {
                     is EventMessage -> {
                         if (msg.subId != subId) return
                         val ev = msg.event
-                        if (ev.kind == KIND_ROOT_SITE || ev.kind == KIND_NAMED_SITE) {
+                        val isSiteKind = ev.kind == KIND_ROOT_SITE || ev.kind == KIND_NAMED_SITE
+                        if (isSiteKind && ev.verify()) {
                             results[ev.id] = ev
                         }
                     }
@@ -324,7 +332,7 @@ object NsiteManager {
                     is EventMessage -> {
                         if (msg.subId != subId) return
                         val ev = msg.event
-                        if (ev.kind != 0) return
+                        if (ev.kind != 0 || ev.pubKey !in pubkeys || !ev.verify()) return
                         val prev = results[ev.pubKey]
                         if (prev == null || prev.createdAt < ev.createdAt) results[ev.pubKey] = ev
                     }
@@ -360,6 +368,18 @@ object NsiteManager {
         return results
     }
 
+    internal fun matchesExpectedManifest(
+        event: Event,
+        pubkey: String,
+        kind: Int,
+        dTag: String,
+        verifySignature: (Event) -> Boolean = { it.verify() },
+    ): Boolean {
+        if (event.kind != kind || event.pubKey != pubkey) return false
+        if (dTag.isNotEmpty() && dTagOf(event) != dTag) return false
+        return verifySignature(event)
+    }
+
     private suspend fun fetchManifest(
         pubkey: String,
         kind: Int,
@@ -368,6 +388,45 @@ object NsiteManager {
     ): Event? {
         if (relays.isEmpty()) return null
         val client = relayClient.client
+        if (!client.isActive()) client.connect()
+
+        val best = AtomicReference<Event?>(null)
+        val subId = newSubId()
+        val eoseSeen: MutableSet<NormalizedRelayUrl> = ConcurrentHashMap.newKeySet()
+        val expected = relays.toSet()
+        val done = CompletableDeferred<Unit>()
+
+        val collector = object : RelayConnectionListener {
+            override suspend fun onIncomingMessage(relay: IRelayClient, msgStr: String, msg: Message) {
+                when (msg) {
+                    is EventMessage -> {
+                        if (msg.subId != subId) return
+                        val ev = msg.event
+                        if (!matchesExpectedManifest(ev, pubkey, kind, dTag)) return
+                        best.updateAndGet { prev ->
+                            if (prev == null || ev.createdAt > prev.createdAt) ev else prev
+                        }
+                    }
+                    is EoseMessage -> {
+                        if (msg.subId != subId) return
+                        markDone(relay)
+                    }
+                    else -> {}
+                }
+            }
+
+            override fun onDisconnected(relay: IRelayClient) = markDone(relay)
+
+            override fun onCannotConnect(relay: IRelayClient, errorMessage: String) = markDone(relay)
+
+            private fun markDone(relay: IRelayClient) {
+                if (expected.contains(relay.url)) {
+                    eoseSeen.add(relay.url)
+                    if (eoseSeen.size >= expected.size) done.complete(Unit)
+                }
+            }
+        }
+
         val filters = listOf(
             Filter(
                 kinds = listOf(kind),
@@ -376,12 +435,11 @@ object NsiteManager {
                 limit = 1,
             ),
         )
-        val subId = newSubId()
-        if (!client.isActive()) client.connect()
+        client.addConnectionListener(collector)
         return try {
-            withTimeoutOrNull(BATCH_FETCH_TIMEOUT_MS) {
-                client.fetchFirst(subId, relays.associateWith { filters })
-            }
+            runCatching { client.subscribe(subId, relays.associateWith { filters }) }
+            withTimeoutOrNull(BATCH_FETCH_TIMEOUT_MS) { done.await() }
+            best.get()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -389,6 +447,7 @@ object NsiteManager {
             null
         } finally {
             runCatching { client.unsubscribe(subId) }
+            client.removeConnectionListener(collector)
         }
     }
 
@@ -457,6 +516,9 @@ object NsiteManager {
         autoUpdate: Boolean = false,
         onProgress: ((downloaded: Int, total: Int) -> Unit)? = null,
     ): Result<NsiteInfo> {
+        if (!matchesExpectedManifest(manifest, pubkey, kind, dTag)) {
+            return Result.failure(IllegalStateException("Manifest signature or identity verification failed"))
+        }
         val paths = urlPathToSha256TagsOf(manifest)
         if (paths.isEmpty()) return Result.failure(IllegalStateException("Manifest has no files"))
 
@@ -517,7 +579,7 @@ object NsiteManager {
                 downloadFile(tmpCanonical, urlPath, sha256, servers)?.let { return it }
                 onProgress?.invoke(index + 1, paths.size)
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             tmpDir.deleteRecursively()
             if (e is CancellationException) throw e
             return e
@@ -530,34 +592,65 @@ object NsiteManager {
         if (!isInside(outFile, tmpCanonical)) {
             return IllegalStateException("Illegal path in manifest: $urlPath")
         }
-        val bytes = downloadSha256VerifiedBlob(servers, sha256)
-            ?: return IllegalStateException("Failed to download $urlPath")
         outFile.parentFile?.mkdirs()
-        outFile.writeBytes(bytes)
+        if (!downloadSha256VerifiedBlob(servers, sha256, outFile)) {
+            outFile.delete()
+            return IllegalStateException("Failed to download $urlPath")
+        }
         return null
     }
 
     private fun isInside(file: File, dir: File): Boolean = file.path == dir.path || file.path.startsWith(dir.path + File.separator)
 
-    private fun downloadSha256VerifiedBlob(servers: List<String>, sha256: String): ByteArray? {
-        val client = HttpClientManager.getHttpClient(Settings.proxyAllUrls)
+    private fun downloadSha256VerifiedBlob(servers: List<String>, sha256: String, outFile: File): Boolean {
         for (server in servers) {
+            val client = HttpClientManager.getHttpClient(relayClient.shouldUseProxyFor(server))
+                .newBuilder()
+                .callTimeout(Duration.ofSeconds(BLOB_CALL_TIMEOUT_SECONDS))
+                .build()
             try {
                 val request = Request.Builder().url("$server/$sha256").get().build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@use
-                    val bytes = response.body.bytes()
-                    if (sha256Hex(bytes).equals(sha256, ignoreCase = true)) {
-                        return bytes
-                    } else {
-                        Log.w(TAG, "sha256 mismatch for $sha256 from $server")
+                    val contentLength = response.body.contentLength()
+                    if (contentLength > MAX_BLOB_BYTES) {
+                        Log.w(TAG, "blob $sha256 from $server exceeds $MAX_BLOB_BYTES bytes")
+                        return@use
                     }
+                    val actualHash = outFile.outputStream().use { out ->
+                        copyStreamWithLimitAndSha256(response.body.byteStream(), out, MAX_BLOB_BYTES)
+                    }
+                    if (actualHash != null && actualHash.equals(sha256, ignoreCase = true)) {
+                        return true
+                    }
+                    outFile.delete()
+                    Log.w(TAG, "sha256 or size check failed for $sha256 from $server")
                 }
             } catch (e: Exception) {
+                outFile.delete()
                 Log.w(TAG, "blob download failed from $server: ${e.message}")
             }
         }
-        return null
+        return false
+    }
+
+    internal fun copyStreamWithLimitAndSha256(
+        input: InputStream,
+        output: OutputStream,
+        maxBytes: Long,
+    ): String? {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(STREAM_BUFFER_BYTES)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) return null
+            digest.update(buffer, 0, read)
+            output.write(buffer, 0, read)
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     /** Re-fetches every installed manifest and returns the ones whose aggregate hash changed. */
