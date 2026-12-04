@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.greenart7c3.citrine.database.AppDatabase
+import com.greenart7c3.citrine.server.RelayHostValidator
 import com.greenart7c3.citrine.server.Settings
 import com.greenart7c3.citrine.service.LocalPreferences
 import kotlinx.coroutines.Dispatchers
@@ -55,7 +56,7 @@ class Nip86SettingsViewModel(
         text.trim().lowercase().takeIf { EVENT_ID_REGEX.matches(it) }
     }
     val blockedIps = EditableBanList(Settings.blockedIps.toMap()) { text ->
-        text.trim().takeIf { isIpValid(it) }
+        RelayHostValidator.canonicalizeIp(text)
     }
 
     /**

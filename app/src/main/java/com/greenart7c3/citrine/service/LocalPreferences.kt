@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import com.greenart7c3.citrine.server.DEFAULT_MAX_EVENT_SIZE
 import com.greenart7c3.citrine.server.OlderThan
+import com.greenart7c3.citrine.server.RelayHostValidator
 import com.greenart7c3.citrine.server.Settings
 
 object PrefKeys {
@@ -90,6 +91,8 @@ object PrefKeys {
 }
 
 object LocalPreferences {
+    private val settingsIoLock = Any()
+
     private fun encryptedPreferences(
         context: Context,
     ): SharedPreferences = EncryptedStorage.preferences(context)
@@ -97,12 +100,14 @@ object LocalPreferences {
     fun shouldShowAutoBackupDialog(context: Context): Boolean = !encryptedPreferences(context).contains(PrefKeys.AUTO_BACKUP)
 
     fun saveSettingsToEncryptedStorage(settings: Settings, context: Context) {
-        encryptedPreferences(context).edit {
-            apply {
-                putRelaySettings(settings)
-                putServiceSettings(settings)
-                putModerationLists(settings)
-                putAggregatorSettings(settings)
+        synchronized(settingsIoLock) {
+            encryptedPreferences(context).edit {
+                apply {
+                    putRelaySettings(settings)
+                    putServiceSettings(settings)
+                    putModerationLists(settings)
+                    putAggregatorSettings(settings)
+                }
             }
         }
     }
@@ -201,12 +206,14 @@ object LocalPreferences {
     }
 
     fun loadSettingsFromEncryptedStorage(context: Context) {
-        val prefs = encryptedPreferences(context)
-        readRelaySettings(prefs)
-        readRelayInfo(prefs)
-        readServiceSettings(prefs)
-        readModerationLists(prefs)
-        readAggregatorSettings(prefs)
+        synchronized(settingsIoLock) {
+            val prefs = encryptedPreferences(context)
+            readRelaySettings(prefs)
+            readRelayInfo(prefs)
+            readServiceSettings(prefs)
+            readModerationLists(prefs)
+            readAggregatorSettings(prefs)
+        }
     }
 
     private fun SharedPreferences.intSet(key: String): Set<Int>? = getString(key, null)
@@ -267,9 +274,14 @@ object LocalPreferences {
         Settings.bannedEventIds = prefs.getString(PrefKeys.BANNED_EVENT_IDS, null)
             ?.let { runCatching { Settings.bannedEventIdsFromJson(it) }.getOrNull() }
             ?: java.util.concurrent.ConcurrentHashMap()
-        Settings.blockedIps = prefs.getString(PrefKeys.BLOCKED_IPS, null)
+        val loadedBlockedIps = prefs.getString(PrefKeys.BLOCKED_IPS, null)
             ?.let { runCatching { Settings.blockedIpsFromJson(it) }.getOrNull() }
             ?: java.util.concurrent.ConcurrentHashMap()
+        Settings.blockedIps = java.util.concurrent.ConcurrentHashMap<String, String>().apply {
+            loadedBlockedIps.forEach { (ip, reason) ->
+                put(RelayHostValidator.canonicalizeIp(ip) ?: ip, reason)
+            }
+        }
     }
 
     private fun readAggregatorSettings(prefs: SharedPreferences) {

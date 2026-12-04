@@ -1,11 +1,54 @@
 package com.greenart7c3.citrine.server
 
 import com.greenart7c3.citrine.service.TorManager
+import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.URI
 
 internal object RelayHostValidator {
     private val LOOPBACK_HOSTS = setOf("127.0.0.1", "localhost", "::1", "0:0:0:0:0:0:0:1")
+
+    fun canonicalizeIp(raw: String): String? {
+        val stripped = raw.trim().trim('[', ']').substringBefore('%')
+        if (stripped.isBlank()) return null
+        return if (stripped.contains(':')) {
+            canonicalizeIpv6(stripped)
+        } else {
+            canonicalizeIpv4(stripped)
+        }
+    }
+
+    fun isBlockedIp(remoteAddress: String, blockedIps: Map<String, String> = Settings.blockedIps): Boolean {
+        if (blockedIps.isEmpty()) return false
+        val canonical = canonicalizeIp(remoteAddress)
+        if (canonical != null && blockedIps.containsKey(canonical)) return true
+        if (blockedIps.containsKey(remoteAddress)) return true
+        return canonical != null && blockedIps.keys.any { canonicalizeIp(it) == canonical }
+    }
+
+    private fun canonicalizeIpv4(raw: String): String? {
+        val parts = raw.split('.')
+        if (parts.size != 4) return null
+        val bytes = ByteArray(4)
+        for (i in 0 until 4) {
+            val part = parts[i]
+            val value = part.takeIf { it.isNotEmpty() && it.length <= 3 && it.all(Char::isDigit) }
+                ?.toIntOrNull()
+                ?.takeIf { it in 0..255 }
+                ?: return null
+            bytes[i] = value.toByte()
+        }
+        return InetAddress.getByAddress(bytes).hostAddress
+    }
+
+    private const val IPV6_LITERAL_CHARS = "0123456789abcdefABCDEF:."
+
+    private fun canonicalizeIpv6(raw: String): String? {
+        if (!raw.all { it in IPV6_LITERAL_CHARS }) return null
+        return runCatching {
+            InetAddress.getByName(raw).hostAddress?.substringBefore('%')?.lowercase()
+        }.getOrNull()
+    }
 
     fun matchesLocalRelay(relayUrl: String, onionHostname: String? = activeOnionHostname()): Boolean {
         val uri = runCatching { URI(relayUrl) }.getOrNull() ?: return false

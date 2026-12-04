@@ -262,8 +262,8 @@ class CustomWebSocketServer(
 
     private fun Application.installNip86IpBlockOnEveryCall() {
         intercept(ApplicationCallPipeline.Plugins) {
-            val ip = call.request.local.remoteHost
-            if (Settings.blockedIps.containsKey(ip)) {
+            val ip = call.request.local.remoteAddress
+            if (RelayHostValidator.isBlockedIp(ip)) {
                 call.respondText("ip blocked", status = HttpStatusCode.Forbidden)
                 finish()
             }
@@ -303,7 +303,7 @@ class CustomWebSocketServer(
 
             get("/") {
                 if (!webClients.proxiedClientSubdomain(call)) {
-                    respondRelayRoot(call, context)
+                    respondRelayRoot(call)
                 }
             }
 

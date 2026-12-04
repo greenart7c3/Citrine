@@ -72,4 +72,20 @@ class Nip86SecurityTest {
         assertFalse(RelayHostValidator.matchesAuthority("foreign-relay.example", 9999))
         assertTrue(RelayHostValidator.matchesAuthority("127.0.0.1", 4869))
     }
+
+    @Test
+    fun ipBlockCanonicalizesIpv6AndIpv4MappedAddresses() {
+        val blocked = mapOf(
+            RelayHostValidator.canonicalizeIp("::1")!! to "test",
+            RelayHostValidator.canonicalizeIp("::ffff:192.168.1.5")!! to "mapped",
+            RelayHostValidator.canonicalizeIp("FE80::1%wlan0")!! to "link-local",
+        )
+        assertTrue(RelayHostValidator.isBlockedIp("0:0:0:0:0:0:0:1", blocked))
+        assertTrue(RelayHostValidator.isBlockedIp("[::1]", blocked))
+        assertTrue(RelayHostValidator.isBlockedIp("192.168.1.5", blocked))
+        assertTrue(RelayHostValidator.isBlockedIp("fe80:0:0:0:0:0:0:1%eth0", blocked))
+        assertFalse(RelayHostValidator.isBlockedIp("192.168.1.6", blocked))
+        assertNull(RelayHostValidator.canonicalizeIp("attacker.example"))
+        assertNull(RelayHostValidator.canonicalizeIp("256.0.0.1"))
+    }
 }

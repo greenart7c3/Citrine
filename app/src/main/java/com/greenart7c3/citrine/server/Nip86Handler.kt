@@ -180,8 +180,8 @@ object Nip86Handler {
         val reason = stringParamOrEmpty(params, 1)
         Settings.bannedPubKeys[pubkey] = reason
         Settings.allowedPubKeys = Settings.allowedPubKeys - pubkey
-        db.eventDao().deleteByPubkey(pubkey)
         persist(ctx)
+        db.eventDao().deleteByPubkey(pubkey)
         return true
     }
 
@@ -214,8 +214,8 @@ object Nip86Handler {
         val id = stringParam(params, 0, "id")
         val reason = stringParamOrEmpty(params, 1)
         Settings.bannedEventIds[id] = reason
-        db.eventDao().delete(listOf(id))
         persist(ctx)
+        db.eventDao().delete(listOf(id))
         return true
     }
 
@@ -261,7 +261,8 @@ object Nip86Handler {
     }
 
     private fun blockIp(params: List<JsonNode>, ctx: Context): Boolean {
-        val ip = stringParam(params, 0, "ip")
+        val rawIp = stringParam(params, 0, "ip")
+        val ip = RelayHostValidator.canonicalizeIp(rawIp) ?: throw IllegalArgumentException("invalid ip: $rawIp")
         val reason = stringParamOrEmpty(params, 1)
         Settings.blockedIps[ip] = reason
         persist(ctx)
@@ -269,8 +270,9 @@ object Nip86Handler {
     }
 
     private fun unblockIp(params: List<JsonNode>, ctx: Context): Boolean {
-        val ip = stringParam(params, 0, "ip")
-        Settings.blockedIps.remove(ip)
+        val rawIp = stringParam(params, 0, "ip")
+        RelayHostValidator.canonicalizeIp(rawIp)?.let { Settings.blockedIps.remove(it) }
+        Settings.blockedIps.remove(rawIp)
         persist(ctx)
         return true
     }

@@ -1,10 +1,8 @@
 package com.greenart7c3.citrine.server
 
-import android.content.Context
 import com.fasterxml.jackson.databind.node.ObjectNode
 import com.greenart7c3.citrine.BuildConfig
 import com.greenart7c3.citrine.json.JacksonMapper
-import com.greenart7c3.citrine.service.LocalPreferences
 import com.greenart7c3.citrine.service.RelayIdentity
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
@@ -14,7 +12,7 @@ import io.ktor.server.request.httpMethod
 import io.ktor.server.response.appendIfAbsent
 import io.ktor.server.response.respondText
 
-internal suspend fun respondRelayRoot(call: ApplicationCall, context: Context) {
+internal suspend fun respondRelayRoot(call: ApplicationCall) {
     call.response.headers.appendIfAbsent("Access-Control-Allow-Origin", "*")
     call.response.headers.appendIfAbsent("Access-Control-Allow-Credentials", "true")
     call.response.headers.appendIfAbsent("Access-Control-Allow-Methods", "*")
@@ -24,8 +22,6 @@ internal suspend fun respondRelayRoot(call: ApplicationCall, context: Context) {
     if (call.request.httpMethod == HttpMethod.Options) {
         call.respondText("", ContentType.Application.Json, HttpStatusCode.NoContent)
     } else if (call.request.headers["Accept"] == "application/nostr+json") {
-        LocalPreferences.loadSettingsFromEncryptedStorage(context)
-
         call.respondText(
             JacksonMapper.mapper.writeValueAsString(relayInformationDocument()),
             ContentType.Application.Json,
