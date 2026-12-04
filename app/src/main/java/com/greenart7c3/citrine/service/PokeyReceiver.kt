@@ -27,6 +27,8 @@ import com.greenart7c3.citrine.Citrine
 import com.greenart7c3.citrine.logs.Log
 import com.greenart7c3.citrine.server.Settings
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip40Expiration.isExpired
+import com.vitorpamplona.quartz.nip70ProtectedEvts.isProtected
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +37,8 @@ import kotlinx.coroutines.launch
 class PokeyReceiver : BroadcastReceiver() {
     companion object {
         const val POKEY_ACTION = "com.shared.NOSTR"
+
+        internal fun shouldAcceptBroadcastEvent(event: Event): Boolean = !event.isExpired() && !event.isProtected()
     }
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -53,7 +57,12 @@ class PokeyReceiver : BroadcastReceiver() {
 
         scope.launch(Dispatchers.IO) {
             try {
-                CustomWebSocketService.server?.innerProcessEvent(Event.fromJson(eventStr), null)
+                val event = Event.fromJson(eventStr)
+                if (!shouldAcceptBroadcastEvent(event)) {
+                    Log.d(Citrine.TAG, "Rejecting expired or protected Pokey broadcast event ${event.id}")
+                    return@launch
+                }
+                CustomWebSocketService.server?.innerProcessEvent(event, null)
             } catch (e: Exception) {
                 Log.e(Citrine.TAG, "Failed to parse Pokey Event", e)
             }

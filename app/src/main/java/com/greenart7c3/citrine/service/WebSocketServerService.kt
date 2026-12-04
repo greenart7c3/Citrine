@@ -245,7 +245,7 @@ class WebSocketServerService : Service() {
                 citrine,
                 0,
                 copyIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
             val notification = NotificationCompat.Builder(citrine, "citrine")
@@ -551,7 +551,7 @@ class WebSocketServerService : Service() {
             this,
             requestCode,
             intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }
 
@@ -576,7 +576,7 @@ class WebSocketServerService : Service() {
             this,
             requestCodeUniquePerAddress,
             updateIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
         val notification = NotificationCompat.Builder(citrine, "citrine")
@@ -648,7 +648,7 @@ class WebSocketServerService : Service() {
                     context,
                     10,
                     Intent(context, WebSocketServerService::class.java),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
                 val alarmManager = context.getSystemService(ALARM_SERVICE) as AlarmManager
                 alarmManager.set(AlarmManager.RTC_WAKEUP, 1000, operation)

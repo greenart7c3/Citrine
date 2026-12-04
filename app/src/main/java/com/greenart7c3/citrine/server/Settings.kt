@@ -82,7 +82,7 @@ object Settings {
      * unhandled ephemeral events are simply acknowledged with a plain OK.
      */
     var sendMuteResponse = false
-    var listenToPokeyBroadcasts = true
+    var listenToPokeyBroadcasts = false
     var startOnBoot = true
     var lastBackup: Long = 0L
     var useProxy = false
@@ -218,7 +218,7 @@ object Settings {
         autoBackupFolder = ""
         relaySignerPackageName = ""
         sendMuteResponse = false
-        listenToPokeyBroadcasts = true
+        listenToPokeyBroadcasts = false
         startOnBoot = true
         lastBackup = 0L
         useProxy = false

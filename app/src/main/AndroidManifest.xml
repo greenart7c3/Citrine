@@ -43,7 +43,7 @@
         <receiver
             android:name=".service.ClipboardReceiver"
             android:enabled="true"
-            android:exported="true">
+            android:exported="false">
         </receiver>
 
         <service
@@ -52,15 +52,6 @@
             android:exported="false"
             android:foregroundServiceType="remoteMessaging">
         </service>
-
-        <receiver
-            android:name=".service.PokeyReceiver"
-            android:exported="true"
-            >
-            <intent-filter>
-                <action android:name="com.shared.NOSTR" />
-            </intent-filter>
-        </receiver>
 
         <receiver
             android:name=".service.BootBroadcastReceiver"
