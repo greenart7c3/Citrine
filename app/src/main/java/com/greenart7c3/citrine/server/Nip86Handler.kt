@@ -19,18 +19,25 @@ import io.ktor.server.plugins.origin
 import io.ktor.server.request.contentType
 import io.ktor.server.request.host
 import io.ktor.server.request.httpMethod
-import io.ktor.server.request.receive
+import io.ktor.server.request.receiveChannel
 import io.ktor.server.request.uri
 import io.ktor.server.response.respondText
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.readAvailable
+import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.first
 
 object Nip86Handler {
     private const val AUTH_KIND = 27235
     private const val AUTH_TIME_WINDOW_SEC = 60L
     private const val MAX_BODY_BYTES = 64 * 1024
+    private const val BODY_CHUNK_BYTES = 4096
+    private const val MAX_REPLAY_CACHE_ENTRIES = 1024
     private val RPC_CONTENT_TYPE = ContentType.parse("application/nostr+json+rpc")
+    private val consumedAuthEventIds = ConcurrentHashMap<String, Long>()
 
     private val SUPPORTED_METHODS = listOf(
         "supportedmethods",
@@ -68,38 +75,7 @@ object Nip86Handler {
     )
 
     suspend fun handle(call: ApplicationCall, db: AppDatabase, context: Context) {
-        if (Settings.ownerPubkey.isBlank()) {
-            respondError(call, HttpStatusCode.NotFound, "relay management disabled")
-            return
-        }
-
-        val contentType = call.request.contentType()
-        if (!contentType.match(RPC_CONTENT_TYPE)) {
-            respondError(call, HttpStatusCode.UnsupportedMediaType, "unsupported content type")
-            return
-        }
-
-        val body = call.receive<ByteArray>()
-        if (body.size > MAX_BODY_BYTES) {
-            respondError(call, HttpStatusCode.PayloadTooLarge, "body too large")
-            return
-        }
-
-        val fullUrl = buildFullUrl(call)
-        val authPubkey = verifyNip98(
-            call.request.headers[HttpHeaders.Authorization],
-            call.request.httpMethod.value,
-            fullUrl,
-            body,
-        )
-        if (authPubkey == null) {
-            respondError(call, HttpStatusCode.Unauthorized, "unauthorized")
-            return
-        }
-        if (authPubkey != Settings.ownerPubkey) {
-            respondError(call, HttpStatusCode.Forbidden, "forbidden")
-            return
-        }
+        val body = authenticateAndReadBody(call) ?: return
 
         val rpc = try {
             JacksonMapper.mapper.readValue(body, RpcRequest::class.java)
@@ -119,6 +95,53 @@ object Nip86Handler {
             RpcResponse(error = e.message ?: "internal error")
         }
         respondJson(call, response)
+    }
+
+    private suspend fun authenticateAndReadBody(call: ApplicationCall): ByteArray? {
+        if (Settings.ownerPubkey.isBlank()) {
+            respondError(call, HttpStatusCode.NotFound, "relay management disabled")
+            return null
+        }
+
+        if (!call.request.contentType().match(RPC_CONTENT_TYPE)) {
+            respondError(call, HttpStatusCode.UnsupportedMediaType, "unsupported content type")
+            return null
+        }
+
+        val authHeader = call.request.headers[HttpHeaders.Authorization]
+        if (authHeader == null || !authHeader.startsWith("Nostr ")) {
+            respondError(call, HttpStatusCode.Unauthorized, "unauthorized")
+            return null
+        }
+
+        val fullUrl = buildFullUrl(call)
+        if (fullUrl == null) {
+            respondError(call, HttpStatusCode.BadRequest, "invalid host header")
+            return null
+        }
+
+        val declaredLength = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+        if (declaredLength != null && declaredLength > MAX_BODY_BYTES) {
+            respondError(call, HttpStatusCode.PayloadTooLarge, "body too large")
+            return null
+        }
+
+        val body = readBodyBounded(call.receiveChannel(), MAX_BODY_BYTES)
+        if (body == null) {
+            respondError(call, HttpStatusCode.PayloadTooLarge, "body too large")
+            return null
+        }
+
+        val authPubkey = verifyNip98(authHeader, call.request.httpMethod.value, fullUrl, body)
+        if (authPubkey == null) {
+            respondError(call, HttpStatusCode.Unauthorized, "unauthorized")
+            return null
+        }
+        if (authPubkey != Settings.ownerPubkey) {
+            respondError(call, HttpStatusCode.Forbidden, "forbidden")
+            return null
+        }
+        return body
     }
 
     private class UnknownMethodException(val method: String) : RuntimeException()
@@ -263,14 +286,50 @@ object Nip86Handler {
         )
     }
 
-    fun verifyNip98(authHeader: String?, method: String, fullUrl: String, body: ByteArray): String? {
+    internal suspend fun readBodyBounded(channel: ByteReadChannel, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(BODY_CHUNK_BYTES)
+        var total = 0
+        while (true) {
+            val n = channel.readAvailable(buf, 0, buf.size)
+            if (n < 0) break
+            total += n
+            if (total > maxBytes) return null
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    fun verifyNip98(
+        authHeader: String?,
+        method: String,
+        fullUrl: String,
+        body: ByteArray,
+        verifySignature: (Event) -> Boolean = { it.verify() },
+    ): String? {
         val event = decodeNip98Event(authHeader) ?: return null
-        val refusal = nip98Refusal(event, method, fullUrl, body)
+        val refusal = nip98Refusal(event, method, fullUrl, body, verifySignature)
         if (refusal != null) {
             Log.d(Citrine.TAG, refusal)
             return null
         }
+        if (!claimAuthEventId(event.id, TimeUtils.now())) {
+            Log.d(Citrine.TAG, "NIP-98 replay rejected for ${event.id}")
+            return null
+        }
         return event.pubKey
+    }
+
+    internal fun clearReplayCacheForTests() {
+        consumedAuthEventIds.clear()
+    }
+
+    private fun claimAuthEventId(eventId: String, now: Long): Boolean {
+        val cutoff = now - AUTH_TIME_WINDOW_SEC * 2
+        if (consumedAuthEventIds.size >= MAX_REPLAY_CACHE_ENTRIES) {
+            consumedAuthEventIds.entries.removeIf { it.value < cutoff }
+        }
+        return consumedAuthEventIds.putIfAbsent(eventId, now) == null
     }
 
     private fun decodeNip98Event(authHeader: String?): Event? {
@@ -290,7 +349,13 @@ object Nip86Handler {
         }
     }
 
-    private fun nip98Refusal(event: Event, method: String, fullUrl: String, body: ByteArray): String? {
+    private fun nip98Refusal(
+        event: Event,
+        method: String,
+        fullUrl: String,
+        body: ByteArray,
+        verifySignature: (Event) -> Boolean,
+    ): String? {
         val now = TimeUtils.now()
         val uTag = event.tags.firstOrNull { it.size > 1 && it[0] == "u" }?.get(1)
         val mTag = event.tags.firstOrNull { it.size > 1 && it[0] == "method" }?.get(1)
@@ -299,7 +364,7 @@ object Nip86Handler {
             isOutsideAuthWindow(event.createdAt, now) -> "NIP-98 timestamp out of window: createdAt=${event.createdAt} now=$now"
             uTag == null || !withoutTrailingSlash(uTag).equals(withoutTrailingSlash(fullUrl), ignoreCase = true) -> "NIP-98 u tag mismatch expected=$fullUrl got=$uTag"
             mTag == null || !mTag.equals(method, ignoreCase = true) -> "NIP-98 method tag mismatch expected=$method got=$mTag"
-            else -> payloadRefusal(event, body) ?: signatureRefusal(event)
+            else -> payloadRefusal(event, body) ?: signatureRefusal(event, verifySignature)
         }
     }
 
@@ -314,13 +379,14 @@ object Nip86Handler {
         return if (payloadTag.equals(hex, ignoreCase = true)) null else "NIP-98 payload hash mismatch"
     }
 
-    private fun signatureRefusal(event: Event): String? = if (event.verify()) null else "NIP-98 signature verify failed"
+    private fun signatureRefusal(event: Event, verifySignature: (Event) -> Boolean): String? = if (verifySignature(event)) null else "NIP-98 signature verify failed"
 
-    private fun buildFullUrl(call: ApplicationCall): String {
+    private fun buildFullUrl(call: ApplicationCall): String? {
         val scheme = call.request.origin.scheme
         val rawHost = call.request.host()
         val hostNoPort = rawHost.substringBefore(":")
         val port = call.request.origin.serverPort
+        if (!RelayHostValidator.matchesAuthority(hostNoPort, port)) return null
         val isDefaultPort = (scheme == "http" && port == 80) || (scheme == "https" && port == 443)
         val authority = if (isDefaultPort) hostNoPort else "$hostNoPort:$port"
         return "$scheme://$authority${call.request.uri}"

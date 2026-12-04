@@ -31,7 +31,7 @@ internal object RelayHostValidator {
         return false
     }
 
-    private fun matchesAuthority(host: String, port: Int, onionHostname: String?): Boolean {
+    fun matchesAuthority(host: String, port: Int, onionHostname: String? = activeOnionHostname()): Boolean {
         val normalizedHost = host.lowercase().trim('[', ']')
         val activeOnion = onionHostname?.lowercase()?.takeIf { it.isNotBlank() }
         if (activeOnion != null && normalizedHost == activeOnion) {
