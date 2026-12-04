@@ -212,6 +212,11 @@ internal class RelayMessageHandler(
             return Result.failure(Exception("invalid relay url"))
         }
 
+        if (!RelayHostValidator.matchesLocalRelay(formattedRelayUrl.url)) {
+            Log.d(Citrine.TAG, "relay url mismatch ${event.toJson()}")
+            return Result.failure(Exception("relay url mismatch"))
+        }
+
         if (event.createdAt > TimeUtils.tenMinutesAhead() || event.createdAt < TimeUtils.tenMinutesAgo()) {
             Log.d(Citrine.TAG, "auth event more than 10 minutes before or after current time ${event.toJson()}")
             return Result.failure(Exception("auth event more than 10 minutes before or after current time"))
