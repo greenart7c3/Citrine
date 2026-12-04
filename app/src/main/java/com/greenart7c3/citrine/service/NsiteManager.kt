@@ -191,11 +191,14 @@ object NsiteManager {
     private fun pictureUrlOf(metadata: Event?): String {
         if (metadata == null) return ""
         return try {
-            JacksonMapper.mapper.readTree(metadata.content).get("picture")?.asText().orEmpty()
+            val raw = JacksonMapper.mapper.readTree(metadata.content).get("picture")?.asText().orEmpty().trim()
+            if (isAllowedPictureUrl(raw)) raw else ""
         } catch (_: Exception) {
             ""
         }
     }
+
+    private fun isAllowedPictureUrl(url: String): Boolean = (url.startsWith("https://") || url.startsWith("http://")) && !relayClient.isPrivateIp(url)
 
     private fun hostnameSafeFolderNameFor(address: String): String = "nsite" + sha256Hex(address.toByteArray()).take(16)
 
@@ -462,7 +465,7 @@ object NsiteManager {
 
     private fun normalizeServerUrl(raw: String): String? {
         val trimmed = raw.trim().trimEnd('/')
-        if (!trimmed.startsWith("https://")) return null
+        if (!trimmed.startsWith("https://") || relayClient.isPrivateIp(trimmed)) return null
         return trimmed
     }
 

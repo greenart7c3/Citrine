@@ -1,5 +1,6 @@
 package com.greenart7c3.citrine.relays
 
+import com.greenart7c3.citrine.okhttp.HttpClientManager
 import com.greenart7c3.citrine.server.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -76,5 +77,28 @@ class AppRelayClientTest {
 
         assertFalse(relayClient.shouldUseProxyFor("ws://127.0.0.1:4869"))
         assertFalse(relayClient.shouldUseProxyFor("ws://192.168.1.10:4869"))
+    }
+
+    @Test
+    fun querySubstringCannotBypassTorProxyAndExtendedPrivateRangesAreBlocked() {
+        Settings.useProxy = true
+        Settings.proxyAllUrls = true
+
+        assertFalse(relayClient.isPrivateIp("wss://evil.example/?x=127.0.0.1"))
+        assertTrue(relayClient.shouldUseProxyFor("wss://evil.example/?x=127.0.0.1"))
+        assertTrue(relayClient.shouldUseProxyFor("wss://evil.example/localhost/192.168.1.1"))
+
+        assertTrue(relayClient.isPrivateIp("http://10.0.0.1:8080"))
+        assertTrue(relayClient.isPrivateIp("http://169.254.169.254/latest/meta-data"))
+        assertTrue(relayClient.isPrivateIp("http://100.64.0.1/"))
+        assertTrue(relayClient.isPrivateIp("http://0.0.0.0:4869/"))
+        assertTrue(relayClient.isPrivateIp("http://[::1]:4869/"))
+        assertTrue(relayClient.isPrivateIp("http://[fc00::1]/"))
+        assertTrue(relayClient.isPrivateIp("http://[fe80::1]/"))
+        assertTrue(relayClient.isPrivateIp("http://[::ffff:127.0.0.1]:4869/"))
+        assertTrue(relayClient.isPrivateIp("http://app.localhost:4869/"))
+        assertFalse(relayClient.isPrivateIp("https://100.128.0.1/"))
+        assertFalse(HttpClientManager.getHttpClient(false).followRedirects)
+        assertFalse(HttpClientManager.getHttpClient(false).followSslRedirects)
     }
 }

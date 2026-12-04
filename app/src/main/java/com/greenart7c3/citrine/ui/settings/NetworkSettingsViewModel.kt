@@ -34,7 +34,7 @@ class NetworkSettingsViewModel(private val appContext: Context) : ViewModel() {
             Settings.listenToPokeyBroadcasts = listenToPokeyBroadcasts
             Settings.sendMuteResponse = sendMuteResponse
             Settings.useProxy = useProxy
-            Settings.proxyAllUrls = proxyAllUrls
+            Settings.proxyAllUrls = useProxy && proxyAllUrls
             Settings.useTor = useTor
             LocalPreferences.saveSettingsToEncryptedStorage(Settings, appContext)
             if (listenToPokeyBroadcasts) {

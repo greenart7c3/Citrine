@@ -67,7 +67,7 @@ class Citrine : Application() {
         Log.init(this)
 
         Thread.setDefaultUncaughtExceptionHandler(UnexpectedCrashSaver(crashReportCache))
-        SingletonImageLoader.setSafe(ImageLoaderFactory())
+        SingletonImageLoader.setSafe(ImageLoaderFactory(relayClient))
 
         recordWhyThePreviousProcessDied()
 

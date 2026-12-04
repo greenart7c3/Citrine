@@ -3,8 +3,11 @@ package com.greenart7c3.citrine.relays
 import com.greenart7c3.citrine.data.RelayClient
 import com.greenart7c3.citrine.okhttp.HttpClientManager
 import com.greenart7c3.citrine.okhttp.OkHttpWebSocket
+import com.greenart7c3.citrine.server.RelayHostValidator
 import com.greenart7c3.citrine.server.Settings
 import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
+import java.net.InetAddress
+import java.net.URI
 import kotlinx.coroutines.CoroutineScope
 
 class AppRelayClient(scope: CoroutineScope) : RelayClient {
@@ -21,20 +24,45 @@ class AppRelayClient(scope: CoroutineScope) : RelayClient {
         return isOnionUrl(url)
     }
 
-    override fun isOnionUrl(url: String): Boolean {
-        val host = url
-            .substringAfter("://", url)
-            .substringBefore('/')
-            .substringBefore('?')
-            .substringBefore('#')
-            .substringBefore(':')
-            .lowercase()
-        return host.endsWith(".onion")
+    override fun isOnionUrl(url: String): Boolean = extractHost(url)?.endsWith(".onion") == true
+
+    override fun isPrivateIp(url: String): Boolean {
+        val host = extractHost(url) ?: return false
+        if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return true
+        val canonical = RelayHostValidator.canonicalizeIp(host) ?: return false
+        return isPrivateCanonicalIp(canonical)
     }
 
-    override fun isPrivateIp(url: String): Boolean = PRIVATE_ADDRESS_MARKERS.any { url.contains(it) }
+    private fun extractHost(url: String): String? {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return null
+        val withScheme = if (trimmed.contains("://")) trimmed else "http://$trimmed"
+        val parsedHost = runCatching { URI(withScheme).host }.getOrNull()
+        return parsedHost?.lowercase()?.trim('[', ']')?.substringBefore('%')?.takeIf { it.isNotBlank() }
+    }
 
-    private companion object {
-        val PRIVATE_ADDRESS_MARKERS = listOf("127.0.0.1", "localhost", "192.168.") + (16..31).map { "172.$it." }
+    private fun isPrivateCanonicalIp(canonical: String): Boolean {
+        val address = runCatching { InetAddress.getByName(canonical) }.getOrNull() ?: return false
+        val bytes = address.address
+        return if (bytes.size == 4) {
+            isPrivateIpv4(bytes)
+        } else {
+            isPrivateIpv6(address, bytes)
+        }
+    }
+
+    private fun isPrivateIpv4(bytes: ByteArray): Boolean {
+        val b0 = bytes[0].toInt() and 0xFF
+        val b1 = bytes[1].toInt() and 0xFF
+        val isLocalOrRfc1918 = b0 == 0 || b0 == 10 || b0 == 127
+        val isPrivateSubnet = (b0 == 169 && b1 == 254) || (b0 == 172 && b1 in 16..31) || (b0 == 192 && b1 == 168)
+        val isCarrierGradeNat = b0 == 100 && b1 in 64..127
+        return isLocalOrRfc1918 || isPrivateSubnet || isCarrierGradeNat
+    }
+
+    private fun isPrivateIpv6(address: InetAddress, bytes: ByteArray): Boolean {
+        val isSpecial = address.isLoopbackAddress || address.isAnyLocalAddress || address.isLinkLocalAddress
+        val isUniqueLocal = bytes.size == 16 && (bytes[0].toInt() and 0xFE) == 0xFC
+        return isSpecial || address.isSiteLocalAddress || isUniqueLocal
     }
 }

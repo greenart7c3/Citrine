@@ -45,8 +45,8 @@ object HttpClientManager {
         OkHttpClient
             .Builder()
             .dispatcher(dispatcher)
-            .followRedirects(true)
-            .followSslRedirects(true)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
 
     val DEFAULT_TIMEOUT_ON_WIFI: Duration = Duration.ofSeconds(10L)
@@ -64,6 +64,7 @@ object HttpClientManager {
 
     private val cache = EncryptionKeyCache()
 
+    @Synchronized
     fun setDefaultProxy(proxy: Proxy?) {
         if (currentProxy != proxy) {
             Log.d(Citrine.TAG, "Changing proxy to: ${proxy != null}")
@@ -95,6 +96,7 @@ object HttpClientManager {
      * Fails closed: with [useProxy] and no proxy up, returns a client whose connections fail at
      * connect time (against an immediately-refused local port) rather than silently going direct.
      */
+    @Synchronized
     fun getHttpClient(useProxy: Boolean): OkHttpClient = if (useProxy) {
         if (currentProxy == null) {
             if (failClosedHttpClient == null) {
