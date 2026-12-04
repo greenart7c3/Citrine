@@ -26,6 +26,15 @@ jobs:
         with:
           cache-read-only: true
 
+      - name: Verify prebuilt Arti native libraries match source
+        run: |
+          set -euo pipefail
+          find app/src/main/jniLibs -type f -name 'libcitrine_arti.so' | sort | xargs sha256sum > /tmp/arti-committed.sha256
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+          cargo install cargo-ndk --version 4.1.2 --locked
+          tools/arti/build.sh
+          sha256sum -c /tmp/arti-committed.sha256
+
       - name: Build APK
         run: ./gradlew assembleRelease --stacktrace
 
