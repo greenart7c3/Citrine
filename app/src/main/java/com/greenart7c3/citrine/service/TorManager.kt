@@ -150,7 +150,10 @@ object TorManager {
             stopJob = appScope.launch(Dispatchers.IO) {
                 previous?.join()
                 try {
-                    synchronized(socksListenerLock) { ArtiNative.stopSocksProxy() }
+                    synchronized(socksListenerLock) {
+                        ArtiNative.stopSocksProxy()
+                        releaseSocksPort()
+                    }
                     ArtiNative.stopOnionService()
                     if (destroyClient) {
                         ArtiNative.destroy()
@@ -306,22 +309,43 @@ object TorManager {
         repeat(SOCKS_BIND_ATTEMPTS) {
             val port = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
             val (username, password) = TorSocksAuthenticator.newCredentials()
-            val result = synchronized(socksListenerLock) {
-                val stoppedWhileInitializeBlocked = !startContext.isActive
-                if (stoppedWhileInitializeBlocked) return null
-                ArtiNative.startSocksProxy(port, username, password)
+            val bound = synchronized(socksListenerLock) {
+                if (!startContext.isActive) return null
+                val result = ArtiNative.startSocksProxy(port, username, password)
+                if (result != 0) {
+                    Log.e(Citrine.TAG, "Failed to bind the Tor SOCKS proxy on port $port ($result)")
+                    false
+                } else {
+                    publishSocksIfActive(startContext.isActive, port, username, password)
+                }
             }
-            if (result == 0) {
-                publishCredentialsBeforeProxyPort(port, username, password)
-                return port
-            }
-            Log.e(Citrine.TAG, "Failed to bind the Tor SOCKS proxy on port $port ($result)")
+            if (bound) return port
         }
-        fail("Could not open the Tor SOCKS port")
+        if (startContext.isActive) {
+            fail("Could not open the Tor SOCKS port")
+        }
         return null
     }
 
+    internal fun publishSocksIfActive(
+        isActive: Boolean,
+        port: Int,
+        username: String,
+        password: String,
+        onAborted: () -> Unit = { ArtiNative.stopSocksProxy() },
+    ): Boolean = synchronized(socksListenerLock) {
+        if (!isActive) {
+            onAborted()
+            releaseSocksPort()
+            false
+        } else {
+            publishCredentialsBeforeProxyPort(port, username, password)
+            true
+        }
+    }
+
     private fun publishCredentialsBeforeProxyPort(port: Int, username: String, password: String) {
+        TorSocksAuthenticator.install()
         TorSocksAuthenticator.set(port, username, password)
         HttpClientManager.setDefaultProxyOnPort(port)
     }
