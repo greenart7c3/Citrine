@@ -1,11 +1,9 @@
 package com.greenart7c3.citrine.service
 
 import android.content.Context
-import com.greenart7c3.citrine.Citrine
 import com.greenart7c3.citrine.data.RelayClient
 import com.greenart7c3.citrine.json.JacksonMapper
 import com.greenart7c3.citrine.logs.Log
-import com.greenart7c3.citrine.okhttp.HttpClientManager
 import com.greenart7c3.citrine.server.NsiteInfo
 import com.greenart7c3.citrine.server.Settings
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -21,22 +19,23 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.utils.TimeUtils
 import java.io.File
-import java.io.InputStream
-import java.io.OutputStream
 import java.security.MessageDigest
-import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.Request
 
 /**
  * Discovers, downloads, and updates nsites (NIP-5A static websites).
@@ -50,20 +49,19 @@ import okhttp3.Request
 object NsiteManager {
     private lateinit var context: Context
     private lateinit var relayClient: RelayClient
+    private lateinit var appScope: CoroutineScope
 
-    /** Hands the nsite store the application context (read only once it is attached) and the outbound relay client; called once from the Citrine constructor. */
-    fun install(context: Context, relayClient: RelayClient) {
+    /** Hands the nsite store the application context, outbound relay client, and app scope; called once from the Citrine constructor. */
+    fun install(context: Context, relayClient: RelayClient, scope: CoroutineScope) {
         this.context = context
         this.relayClient = relayClient
+        this.appScope = scope
     }
     private const val TAG = "NsiteManager"
 
     const val KIND_ROOT_SITE = 15128
     const val KIND_NAMED_SITE = 35128
     private const val KIND_SERVER_LIST = 10063
-    private const val MAX_BLOB_BYTES = 16L * 1024 * 1024
-    private const val BLOB_CALL_TIMEOUT_SECONDS = 60L
-    private const val STREAM_BUFFER_BYTES = 8 * 1024
     private val NSITE_KINDS = listOf(KIND_ROOT_SITE, KIND_NAMED_SITE)
 
     private const val BATCH_FETCH_TIMEOUT_MS = 15_000L
@@ -86,6 +84,18 @@ object NsiteManager {
     )
 
     private val installing = AtomicBoolean(false)
+    private val discoveredManifests = ConcurrentHashMap<String, Event>()
+
+    data class InstallProgress(
+        val address: String,
+        val downloaded: Int,
+        val total: Int,
+    )
+
+    sealed interface InstallEvent {
+        data class Succeeded(val displayName: String) : InstallEvent
+        data class Failed(val displayName: String, val reason: String) : InstallEvent
+    }
 
     sealed interface DiscoveryState {
         data object Idle : DiscoveryState
@@ -118,6 +128,12 @@ object NsiteManager {
 
     private val _discoveryState = MutableStateFlow<DiscoveryState>(DiscoveryState.Idle)
     val discoveryState: StateFlow<DiscoveryState> = _discoveryState.asStateFlow()
+
+    private val _installProgress = MutableStateFlow<InstallProgress?>(null)
+    val installProgress: StateFlow<InstallProgress?> = _installProgress.asStateFlow()
+
+    private val _installEvents = MutableSharedFlow<InstallEvent>(extraBufferCapacity = 4)
+    val installEvents: SharedFlow<InstallEvent> = _installEvents.asSharedFlow()
 
     private fun normalizeRemote(raw: String): NormalizedRelayUrl? {
         val n = RelayUrlNormalizer.normalizeOrNull(raw) ?: return null
@@ -224,6 +240,8 @@ object NsiteManager {
             }
             val manifests = collectManifests(relays)
             val byAddress = newestManifestPerAddress(manifests)
+            discoveredManifests.clear()
+            discoveredManifests.putAll(byAddress)
 
             val names = fetchDisplayNames(byAddress.values.map { it.pubKey }.toSet(), relays)
             val installedAddresses = Settings.nsites.map { it.address }.toSet()
@@ -290,8 +308,6 @@ object NsiteManager {
                 }
             }
 
-            override fun onDisconnected(relay: IRelayClient) = markDone(relay)
-
             override fun onCannotConnect(relay: IRelayClient, errorMessage: String) = markDone(relay)
 
             private fun markDone(relay: IRelayClient) {
@@ -346,8 +362,6 @@ object NsiteManager {
                     else -> {}
                 }
             }
-
-            override fun onDisconnected(relay: IRelayClient) = markDone(relay)
 
             override fun onCannotConnect(relay: IRelayClient, errorMessage: String) = markDone(relay)
 
@@ -418,8 +432,6 @@ object NsiteManager {
                 }
             }
 
-            override fun onDisconnected(relay: IRelayClient) = markDone(relay)
-
             override fun onCannotConnect(relay: IRelayClient, errorMessage: String) = markDone(relay)
 
             private fun markDone(relay: IRelayClient) {
@@ -469,31 +481,65 @@ object NsiteManager {
         return trimmed
     }
 
-    /** Installs an nsite discovered via [discover]. Returns the stored [NsiteInfo] or a failure. */
-    suspend fun install(
+    /** Starts an app-scoped install for [discovered] so navigation does not interrupt downloads. */
+    fun startInstall(discovered: DiscoveredNsite) {
+        if (discovered.alreadyInstalled) return
+        if (!installing.compareAndSet(false, true)) {
+            Log.w(TAG, "Ignoring install of ${discovered.displayName} (${discovered.address}): another nsite operation is running")
+            _installEvents.tryEmit(InstallEvent.Failed(discovered.displayName, "Another nsite operation is running"))
+            return
+        }
+        _installProgress.value = InstallProgress(discovered.address, 0, 0)
+        appScope.launch(Dispatchers.IO) {
+            val result = try {
+                performInstall(discovered) { downloaded, total ->
+                    _installProgress.value = InstallProgress(discovered.address, downloaded, total)
+                }
+            } finally {
+                _installProgress.value = null
+                installing.set(false)
+            }
+            if (result.isSuccess) {
+                markDiscoveredInstalled(discovered.address)
+                _installEvents.tryEmit(InstallEvent.Succeeded(discovered.displayName))
+            } else {
+                val error = result.exceptionOrNull()
+                Log.e(TAG, "Failed to install ${discovered.displayName} (${discovered.address})", error)
+                _installEvents.tryEmit(InstallEvent.Failed(discovered.displayName, error?.message.orEmpty()))
+            }
+        }
+    }
+
+    private suspend fun performInstall(
         discovered: DiscoveredNsite,
         onProgress: ((downloaded: Int, total: Int) -> Unit)? = null,
-    ): Result<NsiteInfo> = withContext(Dispatchers.IO) {
-        if (Citrine.isImportingEvents) return@withContext Result.failure(IllegalStateException("Busy importing events"))
-        if (!installing.compareAndSet(false, true)) return@withContext Result.failure(IllegalStateException("Another nsite operation is running"))
-        try {
-            val relays = nsiteOnlyRelaysOrDefaults()
-            val manifest = fetchManifest(discovered.pubkey, discovered.kind, discovered.dTag, relays)
-                ?: return@withContext Result.failure(IllegalStateException("Could not fetch manifest"))
-            downloadAndStore(discovered.address, discovered.pubkey, discovered.kind, discovered.dTag, discovered.displayName, manifest, relays, onProgress = onProgress)
-        } finally {
-            installing.set(false)
+    ): Result<NsiteInfo> {
+        val relays = nsiteOnlyRelaysOrDefaults()
+        val fetched = fetchManifest(discovered.pubkey, discovered.kind, discovered.dTag, relays)
+        val cached = discoveredManifests[discovered.address]
+        val manifest = selectNewestValidManifest(fetched, cached, discovered.pubkey, discovered.kind, discovered.dTag)
+            ?: return Result.failure(IllegalStateException("Could not fetch manifest"))
+        return downloadAndStore(discovered.address, discovered.pubkey, discovered.kind, discovered.dTag, discovered.displayName, manifest, relays, onProgress = onProgress)
+    }
+
+    private fun markDiscoveredInstalled(address: String) {
+        val current = _discoveryState.value
+        if (current is DiscoveryState.Loaded) {
+            val updated = current.nsites.map { nsite ->
+                if (nsite.address == address) nsite.copy(alreadyInstalled = true) else nsite
+            }
+            _discoveryState.value = DiscoveryState.Loaded(updated)
         }
     }
 
     /** Re-downloads an nsite whose manifest changed. */
     suspend fun applyUpdate(update: NsiteUpdate): Result<NsiteInfo> = withContext(Dispatchers.IO) {
-        if (Citrine.isImportingEvents) return@withContext Result.failure(IllegalStateException("Busy importing events"))
         if (!installing.compareAndSet(false, true)) return@withContext Result.failure(IllegalStateException("Another nsite operation is running"))
         try {
             val nsite = update.nsite
             val relays = nsiteOnlyRelaysOrDefaults()
             downloadAndStore(nsite.address, nsite.pubkey, nsite.kind, nsite.dTag, nsite.displayName, update.newManifest, relays, nsite.autoUpdate)
+                .onFailure { Log.e(TAG, "Failed to update ${nsite.displayName} (${nsite.address})", it) }
         } finally {
             installing.set(false)
         }
@@ -548,7 +594,7 @@ object NsiteManager {
         }
     }
 
-    private fun installFolder(
+    private suspend fun installFolder(
         folderName: String,
         paths: List<Pair<String, String>>,
         servers: List<String>,
@@ -559,7 +605,9 @@ object NsiteManager {
         tmpDir.deleteRecursively()
         tmpDir.mkdirs()
 
-        downloadInto(tmpDir, paths, servers, onProgress)?.let { return Result.failure(it) }
+        NsiteBlobDownloader.downloadAll(tmpDir, paths, servers, relayClient, onProgress)?.let {
+            return Result.failure(it)
+        }
 
         rootDir.deleteRecursively()
         if (!tmpDir.renameTo(rootDir)) {
@@ -567,93 +615,6 @@ object NsiteManager {
             return Result.failure(IllegalStateException("Failed to finalize nsite folder"))
         }
         return Result.success(Unit)
-    }
-
-    private fun downloadInto(
-        tmpDir: File,
-        paths: List<Pair<String, String>>,
-        servers: List<String>,
-        onProgress: ((downloaded: Int, total: Int) -> Unit)?,
-    ): Throwable? {
-        try {
-            val tmpCanonical = tmpDir.canonicalFile
-            onProgress?.invoke(0, paths.size)
-            paths.forEachIndexed { index, (urlPath, sha256) ->
-                downloadFile(tmpCanonical, urlPath, sha256, servers)?.let { return it }
-                onProgress?.invoke(index + 1, paths.size)
-            }
-        } catch (e: Throwable) {
-            tmpDir.deleteRecursively()
-            if (e is CancellationException) throw e
-            return e
-        }
-        return null
-    }
-
-    private fun downloadFile(tmpCanonical: File, urlPath: String, sha256: String, servers: List<String>): Throwable? {
-        val outFile = File(tmpCanonical, urlPath.trimStart('/')).canonicalFile
-        if (!isInside(outFile, tmpCanonical)) {
-            return IllegalStateException("Illegal path in manifest: $urlPath")
-        }
-        outFile.parentFile?.mkdirs()
-        if (!downloadSha256VerifiedBlob(servers, sha256, outFile)) {
-            outFile.delete()
-            return IllegalStateException("Failed to download $urlPath")
-        }
-        return null
-    }
-
-    private fun isInside(file: File, dir: File): Boolean = file.path == dir.path || file.path.startsWith(dir.path + File.separator)
-
-    private fun downloadSha256VerifiedBlob(servers: List<String>, sha256: String, outFile: File): Boolean {
-        for (server in servers) {
-            val client = HttpClientManager.getHttpClient(relayClient.shouldUseProxyFor(server))
-                .newBuilder()
-                .callTimeout(Duration.ofSeconds(BLOB_CALL_TIMEOUT_SECONDS))
-                .build()
-            try {
-                val request = Request.Builder().url("$server/$sha256").get().build()
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) return@use
-                    val contentLength = response.body.contentLength()
-                    if (contentLength > MAX_BLOB_BYTES) {
-                        Log.w(TAG, "blob $sha256 from $server exceeds $MAX_BLOB_BYTES bytes")
-                        return@use
-                    }
-                    val actualHash = outFile.outputStream().use { out ->
-                        copyStreamWithLimitAndSha256(response.body.byteStream(), out, MAX_BLOB_BYTES)
-                    }
-                    if (actualHash != null && actualHash.equals(sha256, ignoreCase = true)) {
-                        return true
-                    }
-                    outFile.delete()
-                    Log.w(TAG, "sha256 or size check failed for $sha256 from $server")
-                }
-            } catch (e: Exception) {
-                outFile.delete()
-                Log.w(TAG, "blob download failed from $server: ${e.message}")
-            }
-        }
-        return false
-    }
-
-    internal fun copyStreamWithLimitAndSha256(
-        input: InputStream,
-        output: OutputStream,
-        maxBytes: Long,
-    ): String? {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val buffer = ByteArray(STREAM_BUFFER_BYTES)
-        var total = 0L
-        while (true) {
-            val read = input.read(buffer)
-            if (read < 0) break
-            total += read
-            if (total > maxBytes) return null
-            digest.update(buffer, 0, read)
-            output.write(buffer, 0, read)
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     /** Re-fetches every installed manifest and returns the ones whose aggregate hash changed. */
@@ -703,5 +664,23 @@ object NsiteManager {
     private fun sha256Hex(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
         return digest.joinToString("") { "%02x".format(it) }
+    }
+}
+
+internal fun selectNewestValidManifest(
+    fetched: Event?,
+    cached: Event?,
+    pubkey: String,
+    kind: Int,
+    dTag: String,
+    verifySignature: (Event) -> Boolean = { it.verify() },
+): Event? {
+    val validFetched = fetched?.takeIf { NsiteManager.matchesExpectedManifest(it, pubkey, kind, dTag, verifySignature) }
+    val validCached = cached?.takeIf { NsiteManager.matchesExpectedManifest(it, pubkey, kind, dTag, verifySignature) }
+    return when {
+        validFetched == null -> validCached
+        validCached == null -> validFetched
+        validFetched.createdAt >= validCached.createdAt -> validFetched
+        else -> validCached
     }
 }

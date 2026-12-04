@@ -42,13 +42,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -63,49 +63,36 @@ import com.greenart7c3.citrine.server.Settings
 import com.greenart7c3.citrine.service.NsiteManager
 import com.greenart7c3.citrine.ui.components.NsiteIcon
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private data class InstallUiState(
-    val address: String,
-    val downloaded: Int,
-    val total: Int,
-)
 
 @Composable
 fun BrowseNsitesScreen(
     modifier: Modifier = Modifier,
     viewModel: BrowseNsitesViewModel = viewModel(factory = BrowseNsitesViewModel.factory()),
 ) {
-    val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val resources = LocalResources.current
     val state by NsiteManager.discoveryState.collectAsState()
-    var installing by remember { mutableStateOf<InstallUiState?>(null) }
+    val installing by NsiteManager.installProgress.collectAsState()
 
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            NsiteManager.discover()
+        if (NsiteManager.installProgress.value == null || NsiteManager.discoveryState.value !is NsiteManager.DiscoveryState.Loaded) {
+            withContext(Dispatchers.IO) {
+                NsiteManager.discover()
+            }
         }
     }
 
-    val onInstall: (NsiteManager.DiscoveredNsite, String, String) -> Unit = { nsite, nsiteInstalledMsg, nsiteInstallFailedMsg ->
-        if (!nsite.alreadyInstalled && installing == null) {
-            installing = InstallUiState(nsite.address, 0, 0)
-            scope.launch(Dispatchers.IO) {
-                val result = NsiteManager.install(nsite) { downloaded, total ->
-                    installing = InstallUiState(nsite.address, downloaded, total)
+    LaunchedEffect(Unit) {
+        NsiteManager.installEvents.collect { event ->
+            val message = when (event) {
+                is NsiteManager.InstallEvent.Succeeded -> resources.getString(R.string.nsite_installed, event.displayName)
+                is NsiteManager.InstallEvent.Failed -> {
+                    val base = resources.getString(R.string.nsite_install_failed, event.displayName)
+                    if (event.reason.isNotBlank()) "$base: ${event.reason}" else base
                 }
-                withContext(Dispatchers.Main) {
-                    installing = null
-                    val message = if (result.isSuccess) {
-                        nsiteInstalledMsg
-                    } else {
-                        nsiteInstallFailedMsg
-                    }
-                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                }
-                NsiteManager.discover()
             }
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -122,7 +109,7 @@ fun BrowseNsitesScreen(
                         onSearchQueryChange = { viewModel.searchQuery = it },
                         nsites = viewModel.matching(current.nsites),
                         installing = installing,
-                        onInstall = onInstall,
+                        onInstall = NsiteManager::startInstall,
                     )
                 }
             }
@@ -155,8 +142,8 @@ private fun NsiteSearchList(
     searchQuery: TextFieldValue,
     onSearchQueryChange: (TextFieldValue) -> Unit,
     nsites: List<NsiteManager.DiscoveredNsite>,
-    installing: InstallUiState?,
-    onInstall: (NsiteManager.DiscoveredNsite, installedMessage: String, failedMessage: String) -> Unit,
+    installing: NsiteManager.InstallProgress?,
+    onInstall: (NsiteManager.DiscoveredNsite) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         OutlinedTextField(
@@ -178,14 +165,12 @@ private fun NsiteSearchList(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(nsites) { nsite ->
-                    val nsiteInstalledMsg = stringResource(R.string.nsite_installed, nsite.displayName)
-                    val nsiteInstallFailedMsg = stringResource(R.string.nsite_install_failed, nsite.displayName)
                     NsiteAuthorHeader(nsite)
                     NsiteCard(
                         nsite = nsite,
                         rowInstalling = installing?.takeIf { it.address == nsite.address },
                         installEnabled = installing == null,
-                        onInstall = { onInstall(nsite, nsiteInstalledMsg, nsiteInstallFailedMsg) },
+                        onInstall = { onInstall(nsite) },
                     )
                 }
             }
@@ -225,7 +210,7 @@ private fun NsiteAuthorHeader(nsite: NsiteManager.DiscoveredNsite) {
 @Composable
 private fun NsiteCard(
     nsite: NsiteManager.DiscoveredNsite,
-    rowInstalling: InstallUiState?,
+    rowInstalling: NsiteManager.InstallProgress?,
     installEnabled: Boolean,
     onInstall: () -> Unit,
 ) {
@@ -265,6 +250,9 @@ private fun NsiteCard(
                     onInstall = onInstall,
                 )
             }
+            if (rowInstalling != null) {
+                InstallProgressLabel(nsite.displayName, rowInstalling)
+            }
             if (nsite.description.isNotBlank()) {
                 Text(
                     nsite.description,
@@ -276,21 +264,40 @@ private fun NsiteCard(
             }
             NsiteDetailsToggle(expanded = expanded, onToggle = { expanded = !expanded })
             AnimatedVisibility(visible = expanded) {
-                NsiteDetails(nsite = nsite, rowInstalling = rowInstalling)
+                NsiteDetails(nsite = nsite)
             }
         }
     }
 }
 
 @Composable
+private fun InstallProgressLabel(
+    displayName: String,
+    rowInstalling: NsiteManager.InstallProgress,
+) {
+    Text(
+        if (rowInstalling.total > 0) {
+            stringResource(R.string.nsite_installing_progress, rowInstalling.downloaded, rowInstalling.total)
+        } else {
+            stringResource(R.string.installing_nsite, displayName)
+        },
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 8.dp),
+    )
+}
+
+@Composable
 private fun NsiteAction(
     nsite: NsiteManager.DiscoveredNsite,
-    rowInstalling: InstallUiState?,
+    rowInstalling: NsiteManager.InstallProgress?,
     installEnabled: Boolean,
     onInstall: () -> Unit,
 ) {
     when {
-        rowInstalling != null -> InstallProgress(rowInstalling)
+        rowInstalling != null -> InstallProgressIndicator(rowInstalling)
         nsite.alreadyInstalled -> InstalledNsiteActions(nsite)
         else -> {
             FilledTonalButton(
@@ -304,7 +311,7 @@ private fun NsiteAction(
 }
 
 @Composable
-private fun InstallProgress(rowInstalling: InstallUiState) {
+private fun InstallProgressIndicator(rowInstalling: NsiteManager.InstallProgress) {
     Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
         if (rowInstalling.total > 0) {
             CircularProgressIndicator(
@@ -386,22 +393,8 @@ private fun NsiteDetailsToggle(
 @Composable
 private fun NsiteDetails(
     nsite: NsiteManager.DiscoveredNsite,
-    rowInstalling: InstallUiState?,
 ) {
     Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-        if (rowInstalling != null) {
-            Text(
-                if (rowInstalling.total > 0) {
-                    stringResource(R.string.nsite_installing_progress, rowInstalling.downloaded, rowInstalling.total)
-                } else {
-                    stringResource(R.string.installing_nsite, nsite.displayName)
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
         if (nsite.authorName.isNotBlank()) {
             Text(
                 stringResource(R.string.nsite_by_author, nsite.authorName),

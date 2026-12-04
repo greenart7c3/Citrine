@@ -54,7 +54,7 @@ class Citrine : Application() {
         EventDownloader.install(this, relayClient, applicationScope)
         RelayIdentity.install(this)
         GroupManager.install(this, applicationScope)
-        NsiteManager.install(this, relayClient)
+        NsiteManager.install(this, relayClient, applicationScope)
         TorManager.install(this, applicationScope)
         RelayAggregator.install(this, relayClient, exceptionHandler)
     }
