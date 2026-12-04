@@ -21,9 +21,11 @@ import com.anggrayudi.storage.file.openInputStream
 import com.greenart7c3.citrine.Citrine
 import com.greenart7c3.citrine.R
 import com.greenart7c3.citrine.database.AppDatabase
+import com.greenart7c3.citrine.database.HistoryDatabase
 import com.greenart7c3.citrine.logs.Log
 import com.greenart7c3.citrine.server.CustomWebSocketServer
 import com.greenart7c3.citrine.server.Settings
+import com.greenart7c3.citrine.server.nip29.GroupManager
 import com.greenart7c3.citrine.service.ClipboardReceiver
 import com.greenart7c3.citrine.service.CustomWebSocketService
 import com.greenart7c3.citrine.service.LocalPreferences
@@ -132,10 +134,15 @@ class HomeViewModel(
             val resumeAggregator = Settings.relayAggregatorEnabled
             if (resumeAggregator) RelayAggregator.stop()
             Citrine.isImportingEvents = true
-            setProgress("Deleting all events")
-            database.clearAllTables()
-            setProgress("")
-            Citrine.isImportingEvents = false
+            try {
+                setProgress("Deleting all events")
+                database.clearAllTables()
+                HistoryDatabase.getDatabase(appContext).clearAllTables()
+                GroupManager.clear()
+            } finally {
+                setProgress("")
+                Citrine.isImportingEvents = false
+            }
             if (resumeAggregator) {
                 Settings.relayAggregatorLastSync = 0L
                 LocalPreferences.saveSettingsToEncryptedStorage(Settings, appContext)

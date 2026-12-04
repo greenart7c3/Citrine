@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.databind.JsonNode
 import com.greenart7c3.citrine.Citrine
 import com.greenart7c3.citrine.database.AppDatabase
+import com.greenart7c3.citrine.database.HistoryDatabase
 import com.greenart7c3.citrine.json.JacksonMapper
 import com.greenart7c3.citrine.service.LocalPreferences
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -182,6 +183,7 @@ object Nip86Handler {
         Settings.allowedPubKeys = Settings.allowedPubKeys - pubkey
         persist(ctx)
         db.eventDao().deleteByPubkey(pubkey)
+        HistoryDatabase.getDatabase(ctx).eventDao().deleteByPubkey(pubkey)
         return true
     }
 
@@ -216,6 +218,7 @@ object Nip86Handler {
         Settings.bannedEventIds[id] = reason
         persist(ctx)
         db.eventDao().delete(listOf(id))
+        HistoryDatabase.getDatabase(ctx).eventDao().delete(listOf(id))
         return true
     }
 

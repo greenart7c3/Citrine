@@ -25,6 +25,7 @@ import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.tags.aTag.taggedAddresses
 import com.vitorpamplona.quartz.nip01Core.tags.events.taggedEvents
 import com.vitorpamplona.quartz.nip01Core.tags.people.taggedUsers
+import com.vitorpamplona.quartz.nip02FollowList.ContactListEvent
 import com.vitorpamplona.quartz.nip40Expiration.isExpired
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -76,6 +77,7 @@ internal class EventStore(
     private val appDatabase: AppDatabase,
     private val context: Context,
     private val onEphemeralEventStored: () -> Unit,
+    private val historyDatabase: () -> AppDatabase = { HistoryDatabase.getDatabase(context) },
 ) {
     @Volatile private var cachedIsOffline: Boolean = false
 
@@ -198,8 +200,6 @@ internal class EventStore(
         save(event, connection)
         val ids = appDatabase.eventDao().getOldestReplaceable(event.kind, event.pubKey, event.tags.firstOrNull { it.size > 1 && it[0] == "d" }?.get(1) ?: "")
         appDatabase.eventDao().delete(ids, event.pubKey)
-        val history = HistoryDatabase.getDatabase(context)
-        history.eventDao().insertEventWithTags(history, event.toEventWithTags(), connection = connection)
     }
 
     private suspend fun override(event: Event, connection: Connection?) {
@@ -207,8 +207,10 @@ internal class EventStore(
         val ids = appDatabase.eventDao().getByKind(event.kind, event.pubKey).drop(1)
         if (ids.isEmpty()) return
         appDatabase.eventDao().delete(ids, event.pubKey)
-        val history = HistoryDatabase.getDatabase(context)
-        history.eventDao().insertEventWithTags(history, event.toEventWithTags(), connection = connection)
+        if (event.kind == ContactListEvent.KIND && !event.isExpired()) {
+            val history = historyDatabase()
+            history.eventDao().insertEventWithTagsWithoutFanout(history, event.toEventWithTags())
+        }
     }
 
     private fun isOffline(): Boolean {
@@ -267,9 +269,11 @@ internal class EventStore(
     }
 
     private suspend fun applyDeleteTagsOwnedBy(event: Event) {
+        val historyDao = historyDatabase().eventDao()
         val taggedEventIds = event.taggedEvents().map { it.eventId }
         if (taggedEventIds.isNotEmpty()) {
             appDatabase.eventDao().delete(taggedEventIds, event.pubKey)
+            historyDao.delete(taggedEventIds, event.pubKey)
         }
         val taggedAddresses = event.taggedAddresses()
         if (taggedAddresses.isEmpty()) return
@@ -284,8 +288,9 @@ internal class EventStore(
                     until = event.createdAt,
                 ),
             )
-
-            appDatabase.eventDao().delete(events.map { it.event.id }, event.pubKey)
+            val ids = events.map { it.event.id }
+            appDatabase.eventDao().delete(ids, event.pubKey)
+            historyDao.delete(ids, event.pubKey)
         }
     }
 }

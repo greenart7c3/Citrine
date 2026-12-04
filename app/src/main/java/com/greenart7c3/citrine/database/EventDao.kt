@@ -277,6 +277,24 @@ interface EventInsertDao {
     }
 
     /**
+     * Stores [dbEvent] and its tags without triggering live subscription fan-out (used for
+     * mirroring contact-list history into [HistoryDatabase]).
+     */
+    @Transaction
+    suspend fun insertEventWithTagsWithoutFanout(
+        database: RoomDatabase,
+        dbEvent: EventWithTags,
+    ) {
+        insertEventIfNew(database, dbEvent.event)?.let {
+            dbEvent.tags.forEach {
+                it.pkEvent = dbEvent.event.id
+            }
+
+            insertTags(dbEvent.tags)
+        }
+    }
+
+    /**
      * Stores [dbEvent] and its tags and fans it out to live subscriptions. An event already
      * stored is skipped entirely, tag I/O and fan-out included, rather than orphaning the
      * existing event's tags.
