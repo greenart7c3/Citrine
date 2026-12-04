@@ -199,7 +199,6 @@ class HomeViewModel(
                 val linesRead = importLines(file, shouldDelete, context) ?: return@launch
 
                 setProgress(context.getString(R.string.imported_events_successfully, linesRead))
-                Citrine.isImportingEvents = false
                 onFinished()
                 appScope.launch(Dispatchers.Main) {
                     Toast.makeText(
@@ -209,13 +208,14 @@ class HomeViewModel(
                     ).show()
                 }
             } catch (e: Exception) {
-                Citrine.isImportingEvents = false
                 if (e is CancellationException) throw e
                 Log.d(Citrine.TAG, e.message ?: "", e)
                 showToast(context, R.string.import_failed)
                 setProgress("")
                 setProgress(context.getString(R.string.import_failed))
                 onFinished()
+            } finally {
+                Citrine.isImportingEvents = false
             }
         }
     }

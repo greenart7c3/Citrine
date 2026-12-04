@@ -75,14 +75,24 @@ class EventCleanup(private val appScope: CoroutineScope) {
         Citrine.job?.join()
         Citrine.cancelJob()
         Citrine.job = appScope.launch(Dispatchers.IO) {
-            try {
-                if (isActive && mayHaveEphemeralEvents) deleteEphemeral(database, verbose)
-                if (isActive) deleteExpired(database, verbose)
-                if (runAgeRetention && Settings.deleteEventsOlderThan != OlderThan.NEVER && isActive) deleteOld(database, verbose)
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                Log.e(TAG, "Error deleting events", e)
+            if (isActive && mayHaveEphemeralEvents) {
+                runCleanupStep("ephemeral") { deleteEphemeral(database, verbose) }
             }
+            if (isActive) {
+                runCleanupStep("expired") { deleteExpired(database, verbose) }
+            }
+            if (runAgeRetention && Settings.deleteEventsOlderThan != OlderThan.NEVER && isActive) {
+                runCleanupStep("old") { deleteOld(database, verbose) }
+            }
+        }
+    }
+
+    private suspend fun runCleanupStep(label: String, block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.e(TAG, "Error deleting $label events", e)
         }
     }
 

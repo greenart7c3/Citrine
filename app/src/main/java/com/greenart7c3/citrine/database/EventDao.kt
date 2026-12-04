@@ -504,7 +504,7 @@ interface EventCleanupDao : EventDeleteDao {
         val ids = countEventsWithExpirations(now)
         if (ids.isNotEmpty()) {
             Log.d(Citrine.TAG, "Deleting ${ids.size} expired events")
-            delete(ids)
+            ids.chunked(500).forEach { delete(it) }
         }
     }
 
@@ -540,7 +540,7 @@ interface EventCleanupDao : EventDeleteDao {
         val ids = getEphemeralEvents(oneMinuteAgo)
         if (ids.isNotEmpty()) {
             Log.d(Citrine.TAG, "Deleting ${ids.size} ephemeral events")
-            delete(ids)
+            ids.chunked(500).forEach { delete(it) }
         }
     }
 }

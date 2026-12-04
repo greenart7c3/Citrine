@@ -18,8 +18,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 private const val EXPORT_PAGE_SIZE = 500
+private val CITRINE_BACKUP_FILE_REGEX = Regex("^citrine-\\d+\\.jsonl$")
 
 object ExportDatabaseUtils {
+    internal fun isCitrineBackupFileName(name: String?): Boolean = name != null && CITRINE_BACKUP_FILE_REGEX.matches(name)
+
     /**
      * Writes every event to a new JSONL file in [folder]. Events are read in keyset pages over
      * the primary key, with tags attached in bounded chunks by the same helper the REQ path uses;
@@ -62,13 +65,13 @@ object ExportDatabaseUtils {
                 }
                 if (deleteOldFiles) {
                     Log.d(Citrine.TAG, "Deleting old backups")
-                    val files = folder.listFiles().sortedByDescending { it.lastModified() }
-                    val filesToDelete = files
-                        .filter { it.name != fileName }
+                    val filesToDelete = folder.listFiles()
+                        .filter { it.isFile && isCitrineBackupFileName(it.name) && it.name != fileName }
+                        .sortedByDescending { it.lastModified() }
                         .drop(5)
 
-                    filesToDelete.forEach { file ->
-                        file.delete()
+                    filesToDelete.forEach { oldBackup ->
+                        oldBackup.delete()
                     }
                 }
                 delay(1000)
