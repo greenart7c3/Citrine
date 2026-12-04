@@ -14,6 +14,7 @@ import com.greenart7c3.citrine.database.HistoryDatabase
 import com.greenart7c3.citrine.database.toEventWithTags
 import com.greenart7c3.citrine.logs.Log
 import com.greenart7c3.citrine.service.EventBroadcastWorker
+import com.greenart7c3.citrine.utils.isEligibleForExternalBroadcast
 import com.greenart7c3.citrine.utils.isEphemeral
 import com.greenart7c3.citrine.utils.isParameterizedReplaceable
 import com.greenart7c3.citrine.utils.shouldDelete
@@ -255,7 +256,7 @@ internal class EventStore(
             onEphemeralEventStored()
         }
 
-        if (isOffline() && appDatabase.eventDao().existsById(event.id)) {
+        if (isOffline() && isEligibleForExternalBroadcast(event) && appDatabase.eventDao().existsById(event.id)) {
             broadcastWithWorkManager(event.id)
         }
     }

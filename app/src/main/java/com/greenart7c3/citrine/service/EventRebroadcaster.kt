@@ -7,6 +7,7 @@ import com.greenart7c3.citrine.database.AppDatabase
 import com.greenart7c3.citrine.database.toEvent
 import com.greenart7c3.citrine.logs.Log
 import com.greenart7c3.citrine.utils.KINDS_PRIVATE_EVENTS
+import com.greenart7c3.citrine.utils.isEligibleForExternalBroadcast
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.client.listeners.RelayConnectionListener
 import com.vitorpamplona.quartz.nip01Core.relay.client.single.IRelayClient
@@ -14,6 +15,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.Message
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.OkMessage
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.displayUrl
+import com.vitorpamplona.quartz.utils.TimeUtils
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -93,7 +95,7 @@ object EventRebroadcaster {
             EventDownloader.setProgress("Rebroadcasting ${ids.size} events to ${activeRelays.size} relays")
 
             ids.chunked(DB_CHUNK_SIZE).forEach { chunk ->
-                val events = database.eventDao().getByIds(chunk).map { it.toEvent() }
+                val events = loadEligibleChunk(database, chunk, includePrivateKinds)
                 events.chunked(EVENT_BATCH_SIZE).forEach { batch ->
                     currentCoroutineContext().ensureActive()
                     if (activeRelays.isEmpty()) {
@@ -143,8 +145,8 @@ object EventRebroadcaster {
         until: Long?,
         includePrivateKinds: Boolean,
     ): SimpleSQLiteQuery {
-        val where = StringBuilder("1 = 1")
-        val params = mutableListOf<Any>()
+        val where = StringBuilder("(expiresAt IS NULL OR expiresAt >= ?)")
+        val params = mutableListOf<Any>(TimeUtils.now())
 
         if (!authorPubKey.isNullOrBlank()) {
             where.append(" AND pubkey = ?")
@@ -171,6 +173,20 @@ object EventRebroadcaster {
             "SELECT id, createdAt FROM EventEntity WHERE $where ORDER BY createdAt ASC, id ASC",
             params.toTypedArray(),
         )
+    }
+
+    private suspend fun loadEligibleChunk(
+        database: AppDatabase,
+        chunk: List<String>,
+        includePrivateKinds: Boolean,
+    ): List<Event> {
+        val loaded = database.eventDao().getByIds(chunk).map { it.toEvent() }
+        val eligible = loaded.filter { isEligibleForExternalBroadcast(it, includePrivateKinds) }
+        val skipped = loaded.size - eligible.size
+        if (skipped > 0) {
+            state.value = state.value.copy(totalEvents = (state.value.totalEvents - skipped).coerceAtLeast(0))
+        }
+        return eligible
     }
 
     private suspend fun awaitOkResponses(

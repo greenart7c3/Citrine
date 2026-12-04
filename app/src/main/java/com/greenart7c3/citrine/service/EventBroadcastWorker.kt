@@ -7,6 +7,7 @@ import com.greenart7c3.citrine.citrine
 import com.greenart7c3.citrine.database.AppDatabase
 import com.greenart7c3.citrine.database.toEvent
 import com.greenart7c3.citrine.logs.Log
+import com.greenart7c3.citrine.utils.isEligibleForExternalBroadcast
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.publishAndConfirm
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
@@ -37,32 +38,33 @@ class EventBroadcastWorker(
             }
 
             val event = dbEvent.toEvent()
-            Log.d(Citrine.TAG, "EventBroadcastWorker: Broadcasting event $eventId to relays")
-
-            val relays = getRelaysForEvent(event, database)
-            if (relays.isNullOrEmpty()) {
-                Log.d(Citrine.TAG, "EventBroadcastWorker: No relays found for event $eventId")
-                return@withContext Result.success()
-            }
-
-            val client = applicationContext.citrine.relayClient.client
-            if (!client.isActive()) {
-                client.connect()
-            }
-
-            val result = client.publishAndConfirm(event, relayList = relays)
-            client.disconnect()
-            Log.d(Citrine.TAG, "EventBroadcastWorker: Success: $result broadcast event $eventId to relays")
-            if (result) {
-                Result.success()
-            } else {
-                Result.failure()
-            }
+            publishEligibleEvent(event, eventId, database)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Log.e(Citrine.TAG, "EventBroadcastWorker: Failed to broadcast event", e)
             Result.retry()
         }
+    }
+
+    private suspend fun publishEligibleEvent(event: Event, eventId: String, database: AppDatabase): Result {
+        if (!isEligibleForExternalBroadcast(event)) {
+            Log.d(Citrine.TAG, "EventBroadcastWorker: Skipping non-broadcastable event $eventId")
+            return Result.success()
+        }
+        Log.d(Citrine.TAG, "EventBroadcastWorker: Broadcasting event $eventId to relays")
+        val relays = getRelaysForEvent(event, database)
+        if (relays.isNullOrEmpty()) {
+            Log.d(Citrine.TAG, "EventBroadcastWorker: No relays found for event $eventId")
+            return Result.success()
+        }
+        val client = applicationContext.citrine.relayClient.client
+        if (!client.isActive()) {
+            client.connect()
+        }
+        val result = client.publishAndConfirm(event, relayList = relays)
+        client.disconnect()
+        Log.d(Citrine.TAG, "EventBroadcastWorker: Success: $result broadcast event $eventId to relays")
+        return if (result) Result.success() else Result.failure()
     }
 
     private suspend fun getRelaysForEvent(event: Event, database: AppDatabase): Set<NormalizedRelayUrl>? {
