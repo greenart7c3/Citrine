@@ -16,8 +16,11 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.URLBuilder
+import io.ktor.http.URLProtocol
 import io.ktor.http.contentType
 import io.ktor.http.defaultForFilePath
+import io.ktor.http.encodedPath
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
@@ -76,6 +79,22 @@ private val hopByHopHeaders = setOf(
     HttpHeaders.Upgrade.lowercase(),
 )
 
+internal fun buildSafeLoopbackProxyUrl(port: Int, rawUri: String): String? {
+    if (!rawUri.startsWith("/") || rawUri.startsWith("//")) return null
+    if (rawUri.any { it.isISOControl() || it.isWhitespace() }) return null
+    val withoutFragment = rawUri.substringBefore('#')
+    val rawPath = withoutFragment.substringBefore('?')
+    val rawQuery = withoutFragment.substringAfter('?', "")
+    val built = URLBuilder(
+        protocol = URLProtocol.HTTP,
+        host = "127.0.0.1",
+        port = port,
+    ).apply {
+        encodedPath = rawPath
+    }.buildString()
+    return if (rawQuery.isEmpty()) built else "$built?$rawQuery"
+}
+
 internal class WebClientHosting(private val context: Context) {
     private val webClientServers = ConcurrentHashMap<String, WebClientServer>()
 
@@ -83,6 +102,7 @@ internal class WebClientHosting(private val context: Context) {
 
     private val proxyClient = HttpClient(io.ktor.client.engine.cio.CIO) {
         expectSuccess = false
+        followRedirects = false
     }
 
     fun stopAll() {
@@ -268,7 +288,8 @@ internal class WebClientHosting(private val context: Context) {
         val clientServer = webClientServers["/$clientName"]
             ?: return call.respond(HttpStatusCode.NotFound, null)
 
-        val targetUrl = "http://127.0.0.1:${clientServer.port}${call.request.uri}"
+        val targetUrl = buildSafeLoopbackProxyUrl(clientServer.port, call.request.uri)
+            ?: return call.respond(HttpStatusCode.BadRequest, null)
 
         proxyClient.prepareRequest(targetUrl) {
             method = call.request.httpMethod
