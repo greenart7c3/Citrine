@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -28,12 +29,27 @@ data class Subscription(
     val count: Boolean,
     private val exceptionHandler: CoroutineExceptionHandler,
 ) {
-    val scope = CoroutineScope(Dispatchers.IO + SupervisorJob() + exceptionHandler)
+    val scope = CoroutineScope(
+        Dispatchers.IO + SupervisorJob(connection.connectionScope.coroutineContext[Job]) + exceptionHandler,
+    )
     val escapedId: String = ENVELOPE_MAPPER.writeValueAsString(id)
 }
 
 object EventSubscription {
-    private val subscriptions = LruCache<String, SubscriptionManager>(500)
+    internal const val MAX_SUBSCRIPTIONS_PER_CONNECTION = 20
+
+    private val subscriptions = object : LruCache<String, SubscriptionManager>(500) {
+        override fun entryRemoved(
+            evicted: Boolean,
+            key: String,
+            oldValue: SubscriptionManager,
+            newValue: SubscriptionManager?,
+        ) {
+            if (evicted) {
+                oldValue.subscription.scope.cancel()
+            }
+        }
+    }
 
     private lateinit var appScope: CoroutineScope
     private lateinit var exceptionHandler: CoroutineExceptionHandler
@@ -117,6 +133,32 @@ object EventSubscription {
     @OptIn(DelicateCoroutinesApi::class)
     fun containsConnection(connection: Connection): Boolean = subscriptions.snapshot().values.any { it.subscription.connection.name == connection.name && !it.subscription.connection.session.outgoing.isClosedForSend }
 
+    private fun subscriptionsForConnection(connection: Connection): Int = subscriptions.snapshot().values.count { it.subscription.connection.name == connection.name }
+
+    private suspend fun preRegisterDenial(
+        subscriptionId: String,
+        filters: Set<EventFilter>,
+        connection: Connection,
+    ): Boolean {
+        close(connection, subscriptionId)
+        val denial = filters.firstNotNullOfOrNull { AuthGate.check(it, connection) }
+        if (denial != null) {
+            val reply = when (denial) {
+                AuthGate.Denial.AUTH_REQUIRED -> ClosedResult.required(subscriptionId)
+                AuthGate.Denial.RESTRICTED -> ClosedResult.restricted(subscriptionId)
+            }
+            connection.send(reply.toJson())
+            return true
+        }
+        if (subscriptionsForConnection(connection) >= MAX_SUBSCRIPTIONS_PER_CONNECTION) {
+            connection.send(
+                ClosedResult(subscriptionId, "restricted: too many concurrent subscriptions").toJson(),
+            )
+            return true
+        }
+        return false
+    }
+
     /**
      * Runs [filters] for [connection] and, for a REQ, registers the subscription for live
      * fanout, replacing the connection's subscription with the same id. NIP-45 COUNT
@@ -131,18 +173,7 @@ object EventSubscription {
         objectMapper: ObjectMapper,
         count: Boolean,
     ) {
-        if (!count) {
-            close(connection, subscriptionId)
-            val denial = filters.firstNotNullOfOrNull { AuthGate.check(it, connection) }
-            if (denial != null) {
-                val reply = when (denial) {
-                    AuthGate.Denial.AUTH_REQUIRED -> ClosedResult.required(subscriptionId)
-                    AuthGate.Denial.RESTRICTED -> ClosedResult.restricted(subscriptionId)
-                }
-                connection.send(reply.toJson())
-                return
-            }
-        }
+        if (!count && preRegisterDenial(subscriptionId, filters, connection)) return
         val manager = SubscriptionManager(
             Subscription(
                 subscriptionId,

@@ -75,7 +75,23 @@ internal class EventVerifier(
             if (debugLog) Log.d(Citrine.TAG, "event too large ${event.id} ${event.content.length}")
             return VerificationResult.EventTooLarge
         }
+        if (exceedsTagBounds(event)) {
+            if (debugLog) Log.d(Citrine.TAG, "event tags too large ${event.id} ${event.tags.size}")
+            return VerificationResult.EventTooLarge
+        }
         return null
+    }
+
+    private fun exceedsTagBounds(event: Event): Boolean {
+        if (event.tags.size > EventRepository.MAX_EVENT_TAGS) return true
+        var tagChars = 0L
+        for (tag in event.tags) {
+            for (value in tag) {
+                tagChars += value.length
+                if (tagChars > EventRepository.MAX_EVENT_TAG_CHARS) return true
+            }
+        }
+        return false
     }
 
     private fun kindRefusal(event: Event, debugLog: Boolean): VerificationResult? {

@@ -36,10 +36,14 @@ object EventRepository {
     internal const val MAX_EVENT_TAGS = 50_000
     internal const val MAX_EVENT_TAG_CHARS = 8 * 1024 * 1024
     private const val HISTORY_CHUNK_PERMITS = 4
+    private const val MAX_SEARCH_CANDIDATES = 5_000
     private const val FRAME_ENVELOPE_CHARS = 360L
     private const val TAG_ARRAY_OVERHEAD_CHARS = 3
     private const val TAG_VALUE_OVERHEAD_CHARS = 3
     private val historyChunkPermits = Semaphore(HISTORY_CHUNK_PERMITS)
+
+    internal val queryPermits: Semaphore
+        get() = historyChunkPermits
 
     enum class SelectMode {
         FULL_EVENTS,
@@ -636,8 +640,17 @@ object EventRepository {
         }
 
         val sent = if (filter.searchKeywords.isNotEmpty()) {
-            val searchFilter = if (applyPerEventGate) filter.copy(limit = null) else filter
-            val query = createQuery(searchFilter, SelectMode.IDS_AND_CREATED_AT, excludePrivateKinds = unauthenticated)
+            val searchLimit = if (applyPerEventGate) {
+                MAX_SEARCH_CANDIDATES
+            } else {
+                filter.limit?.coerceAtMost(MAX_SEARCH_CANDIDATES) ?: MAX_SEARCH_CANDIDATES
+            }
+            val query = createQuery(
+                filter,
+                SelectMode.IDS_AND_CREATED_AT,
+                batchLimit = searchLimit,
+                excludePrivateKinds = unauthenticated,
+            )
             val ids = subscription.appDatabase.eventDao()
                 .getIdsAndCreatedAt(SimpleSQLiteQuery(query.first, query.second.toTypedArray()))
                 .map { it.id }

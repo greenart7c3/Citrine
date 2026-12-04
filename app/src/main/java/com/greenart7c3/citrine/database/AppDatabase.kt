@@ -53,8 +53,8 @@ abstract class AppDatabase : RoomDatabase() {
                 _isDatabaseUpgrading.value = true
             }
 
-            val executor = Executors.newCachedThreadPool()
-            val transactionExecutor = Executors.newCachedThreadPool()
+            val executor = Executors.newFixedThreadPool(8)
+            val transactionExecutor = Executors.newFixedThreadPool(4)
 
             val instance = Room.databaseBuilder(
                 context,

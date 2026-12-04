@@ -9,6 +9,7 @@ import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 
 @OptIn(DelicateCoroutinesApi::class)
 class SubscriptionManager(
@@ -66,49 +67,57 @@ class SubscriptionManager(
 
     // NIP-45 (https://github.com/nostr-protocol/nips/blob/master/45.md): filters are OR'd into a single count result, with no EOSE.
     private suspend fun executeCount() {
-        var total = 0
-        for (filter in subscription.filters) {
-            if (sendClosedIfDenied(filter)) return
+        subscription.connection.historyQueryLock.withLock {
+            var total = 0
+            for (filter in subscription.filters) {
+                if (sendClosedIfDenied(filter)) return
 
-            try {
-                val unauthenticated = subscription.connection.users.isEmpty()
-                val needsPerEventGate = GroupManager.hasPrivateGroups() ||
-                    (!unauthenticated && AuthGate.filterCouldMatchPrivateEvents(filter))
-                total += if (needsPerEventGate) {
-                    var count = 0
-                    EventRepository.batchedQuery(
-                        subscription.appDatabase,
-                        filter,
-                        null,
-                        excludePrivateKinds = unauthenticated,
-                    ) { batch ->
-                        count += batch.count {
-                            AuthGate.canRead(it, subscription.connection)
-                        }
-                    }
-                    count
-                } else {
-                    EventRepository.countQuery(
-                        subscription.appDatabase,
-                        filter,
-                        excludePrivateKinds = unauthenticated,
+                try {
+                    total += countFilter(filter)
+                } catch (e: OutOfMemoryError) {
+                    failForOutOfMemory(e)
+                    return
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+
+                    Log.d(Citrine.TAG, "Error reading data from database $filter", e)
+                    subscription.connection.send(
+                        NoticeResult.invalid("Error reading data from database").toJson(),
                     )
+                    return
                 }
-            } catch (e: OutOfMemoryError) {
-                failForOutOfMemory(e)
-                return
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
+            }
 
-                Log.d(Citrine.TAG, "Error reading data from database $filter", e)
-                subscription.connection.send(
-                    NoticeResult.invalid("Error reading data from database").toJson(),
+            subscription.connection.send("[\"COUNT\",${subscription.escapedId},{\"count\":$total}]")
+        }
+    }
+
+    private suspend fun countFilter(filter: EventFilter): Int {
+        val unauthenticated = subscription.connection.users.isEmpty()
+        val needsPerEventGate = GroupManager.hasPrivateGroups() ||
+            (!unauthenticated && AuthGate.filterCouldMatchPrivateEvents(filter))
+        return if (needsPerEventGate) {
+            var count = 0
+            EventRepository.batchedQuery(
+                subscription.appDatabase,
+                filter,
+                null,
+                excludePrivateKinds = unauthenticated,
+            ) { batch ->
+                count += batch.count {
+                    AuthGate.canRead(it, subscription.connection)
+                }
+            }
+            count
+        } else {
+            EventRepository.queryPermits.withPermit {
+                EventRepository.countQuery(
+                    subscription.appDatabase,
+                    filter,
+                    excludePrivateKinds = unauthenticated,
                 )
-                return
             }
         }
-
-        subscription.connection.send("[\"COUNT\",${subscription.escapedId},{\"count\":$total}]")
     }
 
     private suspend fun sendClosedIfDenied(filter: EventFilter): Boolean = when (AuthGate.check(filter, subscription.connection)) {

@@ -23,9 +23,23 @@ private fun TimeUtils.tenMinutesAhead(): Long {
     return now() + tenMinutes
 }
 
+private const val MAX_FILTERS_PER_REQUEST = 20
+private const val MAX_FILTER_LIMIT = 5_000
+private const val MAX_FILTER_TAG_KEYS = 20
+private const val MAX_FILTER_ITEMS = 1_000
+
 private fun isUnset(value: Long?): Boolean = value == null || value == 0L
 
 private fun EventFilter.isUnbounded(): Boolean = isUnset(since) && isUnset(until) && limit == null
+
+private fun EventFilter.exceedsQueryBounds(): Boolean {
+    val tooManyCoreItems = ids.size > MAX_FILTER_ITEMS ||
+        authors.size > MAX_FILTER_ITEMS ||
+        kinds.size > MAX_FILTER_ITEMS
+    val tooManyTags = tags.size > MAX_FILTER_TAG_KEYS ||
+        tags.values.sumOf { it.size } > MAX_FILTER_ITEMS
+    return tooManyCoreItems || tooManyTags
+}
 
 internal class RelayMessageHandler(
     private val server: CustomWebSocketServer,
@@ -163,22 +177,39 @@ internal class RelayMessageHandler(
         connection: Connection,
         count: Boolean = false,
     ) {
+        if (filterNodes.size > MAX_FILTERS_PER_REQUEST) {
+            connection.send(
+                ClosedResult(subscriptionId, "invalid: too many filters (max $MAX_FILTERS_PER_REQUEST)").toJson(),
+            )
+            return
+        }
+
         val filters = filterNodes.map { jsonNode ->
             val tags = jsonNode.properties().asSequence()
                 .filter { it.key.startsWith("#") }.associate { it.key.substringAfter("#") to it.value.map { item -> item.asText() }.toSet() }
 
             val filter = objectMapper.treeToValue(jsonNode, EventFilter::class.java)
 
-            var limit = filter.limit
-            if (filter.isUnbounded()) {
-                Log.d(Citrine.TAG, "No filter provided for subscription $subscriptionId filter $jsonNode, setting limit to 1_000")
-                limit = 1_000
+            val limit = when {
+                filter.isUnbounded() -> {
+                    Log.d(Citrine.TAG, "No filter provided for subscription $subscriptionId filter $jsonNode, setting limit to 1_000")
+                    1_000
+                }
+                !count -> filter.limit?.coerceIn(0, MAX_FILTER_LIMIT)
+                else -> filter.limit
             }
             filter.copy(
                 tags = tags,
                 limit = limit,
             )
         }.toSet()
+
+        if (filters.any { it.exceedsQueryBounds() }) {
+            connection.send(
+                ClosedResult(subscriptionId, "invalid: filter exceeds maximum item or tag limits").toJson(),
+            )
+            return
+        }
 
         EventSubscription.subscribe(subscriptionId, filters, connection, appDatabase, objectMapper, count)
     }

@@ -40,7 +40,7 @@ class Connection(
 
     val since = System.currentTimeMillis()
 
-    private val connectionScope = CoroutineScope(
+    internal val connectionScope = CoroutineScope(
         appScope.coroutineContext + SupervisorJob(),
     )
 
@@ -112,7 +112,7 @@ class Connection(
         outgoingQueue.close()
         connectionScope.cancel()
         EventSubscription.closeAll(name)
-        negentropySessions.clear()
+        NegentropyHandler.clearConnection(this)
     }
 
     /**
