@@ -22,7 +22,10 @@ import com.vitorpamplona.quartz.nip40Expiration.expiration
 import com.vitorpamplona.quartz.nip40Expiration.isExpired
 import com.vitorpamplona.quartz.nip70ProtectedEvts.isProtected
 
-internal class EventVerifier(private val appDatabase: AppDatabase) {
+internal class EventVerifier(
+    private val appDatabase: AppDatabase,
+    private val verifySignature: (Event) -> Boolean = { it.verify() },
+) {
     suspend fun verify(event: Event, connection: Connection?, shouldVerify: Boolean, fromAggregator: Boolean): VerificationResult {
         if (!shouldVerify) {
             return VerificationResult.Valid
@@ -130,8 +133,9 @@ internal class EventVerifier(private val appDatabase: AppDatabase) {
 
     private fun protectedEventRefusal(event: Event, connection: Connection?, debugLog: Boolean): VerificationResult? {
         if (event.isProtected() && connection != null) {
-            val remoteHost = connection.session.call.request.local.remoteHost
-            val isLocalHost = remoteHost in listOf("127.0.0.1", "localhost", "::1", "0:0:0:0:0:0:0:1")
+            val remoteAddress = connection.session.call.request.local.remoteAddress
+            val isLocalHost = !Settings.useTor &&
+                remoteAddress in listOf("127.0.0.1", "localhost", "::1", "0:0:0:0:0:0:0:1")
 
             if (!isLocalHost && !connection.users.contains(event.pubKey)) {
                 if (debugLog) Log.d(Citrine.TAG, "auth required for protected event ${event.id}")
@@ -158,7 +162,7 @@ internal class EventVerifier(private val appDatabase: AppDatabase) {
     }
 
     private fun signatureRefusal(event: Event, debugLog: Boolean): VerificationResult? {
-        if (!event.verify()) {
+        if (!verifySignature(event)) {
             if (debugLog) Log.d(Citrine.TAG, "event ${event.id} does not have a valid id or signature")
             return VerificationResult.InvalidId
         }

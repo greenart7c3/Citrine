@@ -13,6 +13,7 @@ import com.greenart7c3.citrine.server.nip29.Nip29Result
 import com.greenart7c3.citrine.service.CustomWebSocketService
 import com.greenart7c3.citrine.utils.isEphemeral
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCallPipeline
@@ -242,8 +243,20 @@ class CustomWebSocketServer(
             host = host,
         ) {
             installNip86IpBlockOnEveryCall()
+            installWebSocketOriginCheck()
             installRelayWebSockets()
             installRelayRoutes()
+        }
+    }
+
+    private fun Application.installWebSocketOriginCheck() {
+        intercept(ApplicationCallPipeline.Plugins) {
+            val isWebSocketUpgrade = call.request.headers[HttpHeaders.Upgrade]
+                ?.equals("websocket", ignoreCase = true) == true
+            if (isWebSocketUpgrade && !RelayHostValidator.isAllowedWebSocketOrigin(call.request.headers[HttpHeaders.Origin])) {
+                call.respondText("origin not allowed", status = HttpStatusCode.Forbidden)
+                finish()
+            }
         }
     }
 

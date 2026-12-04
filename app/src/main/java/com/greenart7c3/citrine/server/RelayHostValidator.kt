@@ -13,6 +13,24 @@ internal object RelayHostValidator {
         return matchesAuthority(host, uri.port, onionHostname)
     }
 
+    fun isAllowedWebSocketOrigin(origin: String?, onionHostname: String? = activeOnionHostname()): Boolean {
+        if (origin.isNullOrBlank()) return true
+        val uri = runCatching { URI(origin) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme != "http" && scheme != "https") return false
+        val host = uri.host?.lowercase()?.trim('[', ']')?.takeIf { it.isNotBlank() } ?: return false
+        if (matchesAuthority(host, uri.port, onionHostname)) return true
+        if (host.endsWith(".localhost")) {
+            val clientName = host.removeSuffix(".localhost")
+            val validPort = uri.port == -1 || uri.port == Settings.port
+            val isInstalledWebClient = Settings.webClients.keys.any {
+                it.trimStart('/').equals(clientName, ignoreCase = true)
+            }
+            return validPort && isInstalledWebClient
+        }
+        return false
+    }
+
     private fun matchesAuthority(host: String, port: Int, onionHostname: String?): Boolean {
         val normalizedHost = host.lowercase().trim('[', ']')
         val activeOnion = onionHostname?.lowercase()?.takeIf { it.isNotBlank() }
@@ -27,6 +45,7 @@ internal object RelayHostValidator {
     private fun activeOnionHostname(): String? = (TorManager.state.value as? TorManager.State.Running)
         ?.hostname
         ?.takeIf { it.isNotBlank() }
+        ?: Settings.onionHostname.takeIf { Settings.useTor && it.isNotBlank() }
 
     private fun buildAllowedHosts(): Set<String> {
         val hosts = mutableSetOf<String>()
