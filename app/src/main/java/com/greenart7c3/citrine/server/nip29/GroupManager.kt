@@ -81,11 +81,13 @@ object GroupManager {
 
     fun get(groupId: String?): GroupState? = groupId?.let { groups[it] }
 
-    /** The group id an event addresses: the `h` tag, or the `d` tag for 39xxx metadata kinds. */
-    fun groupIdOf(event: Event): String? = if (event.kind in Nip29.METADATA_KINDS) {
-        event.tags.firstOrNull { it.size > 1 && it[0] == "d" }?.get(1)
-    } else {
-        event.tags.firstOrNull { it.size > 1 && it[0] == "h" }?.get(1)
+    /** All distinct group ids an event addresses: `h` tags, or `d` tags for 39xxx metadata kinds. */
+    fun groupIdsOf(event: Event): List<String> {
+        val tagName = if (event.kind in Nip29.METADATA_KINDS) "d" else "h"
+        return event.tags
+            .filter { it.size > 1 && it[0] == tagName && it[1].isNotBlank() }
+            .map { it[1] }
+            .distinct()
     }
 
     fun isPrivileged(group: GroupState, pubkey: String): Boolean = pubkey == relayPubKey ||
@@ -100,7 +102,7 @@ object GroupManager {
      */
     fun canRead(event: Event, connection: Connection?): Boolean {
         if (groups.isEmpty() || connection == null) return true
-        return canRead(event.kind, groupIdOf(event), connection)
+        return groupIdsOf(event).all { groupId -> canRead(event.kind, groupId, connection) }
     }
 
     /**
@@ -111,8 +113,11 @@ object GroupManager {
     fun canRead(dbEvent: EventWithTags, connection: Connection?): Boolean {
         if (groups.isEmpty() || connection == null) return true
         val tagName = if (dbEvent.event.kind in Nip29.METADATA_KINDS) "d" else "h"
-        val groupId = dbEvent.tags.firstOrNull { it.col0Name == tagName }?.col1Value
-        return canRead(dbEvent.event.kind, groupId, connection)
+        return dbEvent.tags
+            .asSequence()
+            .filter { it.col0Name == tagName }
+            .mapNotNull { it.col1Value }
+            .all { groupId -> canRead(dbEvent.event.kind, groupId, connection) }
     }
 
     private fun canRead(kind: Int, groupId: String?, connection: Connection): Boolean {

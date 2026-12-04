@@ -28,12 +28,26 @@ object Nip29Handler {
 
     suspend fun process(event: Event, server: CustomWebSocketServer, db: AppDatabase): Nip29Result {
         if (event.kind in Nip29.METADATA_KINDS) return metadataEvent(event)
+        val groupIds = GroupManager.groupIdsOf(event)
+        return when {
+            groupIds.isEmpty() -> Nip29Result.NotApplicable
+            groupIds.size > 1 -> multiGroupRefusal(event.kind, groupIds)
+            else -> singleGroupProcess(event, groupIds.single(), server, db)
+        }
+    }
 
-        val groupId = event.tags.firstOrNull { it.size > 1 && it[0] == "h" }?.get(1)
-            ?: return Nip29Result.NotApplicable
+    private fun multiGroupRefusal(kind: Int, groupIds: List<String>): Nip29Result {
+        val touchesManagedGroup = kind == Nip29.KIND_CREATE_GROUP ||
+            groupIds.any { GroupManager.get(it) != null }
+        return if (touchesManagedGroup) {
+            Nip29Result.Reject("invalid: event cannot reference multiple groups")
+        } else {
+            Nip29Result.NotApplicable
+        }
+    }
 
+    private fun singleGroupProcess(event: Event, groupId: String, server: CustomWebSocketServer, db: AppDatabase): Nip29Result {
         if (event.kind == Nip29.KIND_CREATE_GROUP) return createGroup(event, groupId, server, db)
-
         val group = GroupManager.get(groupId) ?: return Nip29Result.NotApplicable
         return if (group.isDeleted) {
             Nip29Result.Reject("blocked: group '$groupId' has been deleted")
@@ -42,10 +56,15 @@ object Nip29Handler {
         }
     }
 
-    private fun metadataEvent(event: Event): Nip29Result = when {
-        event.pubKey == GroupManager.relayPubKey -> Nip29Result.NotApplicable
-        GroupManager.get(GroupManager.groupIdOf(event)) == null -> Nip29Result.NotApplicable
-        else -> Nip29Result.Reject("blocked: group metadata events can only be published by this relay")
+    private fun metadataEvent(event: Event): Nip29Result {
+        val groupIds = GroupManager.groupIdsOf(event)
+        val managedTargets = groupIds.filter { GroupManager.get(it) != null }
+        return when {
+            managedTargets.isEmpty() -> Nip29Result.NotApplicable
+            groupIds.size > 1 -> Nip29Result.Reject("invalid: group metadata event cannot target multiple groups")
+            event.pubKey == GroupManager.relayPubKey -> Nip29Result.NotApplicable
+            else -> Nip29Result.Reject("blocked: group metadata events can only be published by this relay")
+        }
     }
 
     private fun createGroup(event: Event, groupId: String, server: CustomWebSocketServer, db: AppDatabase): Nip29Result = when {

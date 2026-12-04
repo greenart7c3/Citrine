@@ -437,13 +437,13 @@ object EventRepository {
             canonicalIds[id] = id
             id
         }
-        val sql = buildString(108 + chunk.size * 2) {
+        val sql = buildString(132 + chunk.size * 2) {
             append("SELECT pkEvent, position, col0Name, col1Value, col2Differentiator, col3Amount, col4Plus, kind FROM TagEntity WHERE pkEvent IN (")
             for (i in chunk.indices) {
                 if (i > 0) append(',')
                 append('?')
             }
-            append(')')
+            append(") ORDER BY position ASC")
         }
 
         val reader = TagRowReader(canonicalIds, chunk.size, maxTagsPerEvent, maxTagCharsPerEvent)
