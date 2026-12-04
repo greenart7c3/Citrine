@@ -5,6 +5,7 @@ import com.greenart7c3.citrine.database.AppDatabase
 import com.greenart7c3.citrine.logs.Log
 import com.greenart7c3.citrine.server.CustomWebSocketServer.VerificationResult
 import com.greenart7c3.citrine.server.nip29.GroupManager
+import com.greenart7c3.citrine.server.nip29.Nip29
 import com.greenart7c3.citrine.utils.isEphemeral
 import com.greenart7c3.citrine.utils.isParameterizedReplaceable
 import com.greenart7c3.citrine.utils.shouldDelete
@@ -179,15 +180,18 @@ internal class EventVerifier(
     }
 
     private suspend fun moderationRefusal(event: Event, debugLog: Boolean): VerificationResult? {
-        if (GroupManager.hasGroups()) {
-            val moderationDeleted = appDatabase.eventDao().getModerationDeletedGroups(event.id)
-            val deletedByModeratorOfManagedGroup = moderationDeleted.any { GroupManager.get(it) != null }
-            if (deletedByModeratorOfManagedGroup) {
-                if (debugLog) Log.d(Citrine.TAG, "Event deleted by group moderation ${event.id}")
-                return VerificationResult.Deleted
-            }
+        if (!GroupManager.hasGroups() || event.kind in Nip29.METADATA_KINDS) return null
+        val eventManagedGroups = GroupManager.groupIdsOf(event)
+            .filter { GroupManager.get(it)?.isDeleted == false }
+            .toSet()
+        if (eventManagedGroups.isEmpty()) return null
+        val moderationDeleted = appDatabase.eventDao().getModerationDeletedGroups(event.id)
+        return if (moderationDeleted.any { it in eventManagedGroups }) {
+            if (debugLog) Log.d(Citrine.TAG, "Event deleted by group moderation ${event.id}")
+            VerificationResult.Deleted
+        } else {
+            null
         }
-        return null
     }
 
     private suspend fun addressDeletedRefusal(event: Event, debugLog: Boolean): VerificationResult? {

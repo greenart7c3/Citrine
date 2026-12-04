@@ -27,6 +27,26 @@ object Nip29 {
         KIND_GROUP_ROLES,
     )
 
+    val STATE_MUTATING_MODERATION_KINDS = setOf(
+        KIND_PUT_USER,
+        KIND_REMOVE_USER,
+        KIND_EDIT_METADATA,
+        KIND_DELETE_GROUP,
+    )
+
+    val PRESERVED_RETENTION_KINDS = setOf(
+        KIND_PUT_USER,
+        KIND_REMOVE_USER,
+        KIND_EDIT_METADATA,
+        KIND_DELETE_EVENT,
+        KIND_CREATE_GROUP,
+        KIND_DELETE_GROUP,
+        KIND_CREATE_INVITE,
+        KIND_UPDATE_PIN_LIST,
+        KIND_JOIN_REQUEST,
+        KIND_LEAVE_REQUEST,
+    ) + METADATA_KINDS
+
     const val ROLE_ADMIN = "admin"
     const val ROLE_MEMBER = "member"
 

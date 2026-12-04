@@ -6,6 +6,8 @@ import com.greenart7c3.citrine.database.AppDatabase
 import com.greenart7c3.citrine.logs.Log
 import com.greenart7c3.citrine.server.OlderThan
 import com.greenart7c3.citrine.server.Settings
+import com.greenart7c3.citrine.server.nip29.GroupManager
+import com.greenart7c3.citrine.server.nip29.Nip29
 import com.vitorpamplona.quartz.utils.TimeUtils
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -116,7 +118,11 @@ class EventCleanup(private val appScope: CoroutineScope) {
         val duration = measureTime {
             if (verbose) Log.d(TAG, "Deleting old events (older than ${Settings.deleteEventsOlderThan})")
             val neverFrom = Settings.neverDeleteFrom
-            val preserved = Settings.preservedKindsFromDeletion
+            val preserved = if (GroupManager.hasGroups()) {
+                Settings.preservedKindsFromDeletion + Nip29.PRESERVED_RETENTION_KINDS
+            } else {
+                Settings.preservedKindsFromDeletion
+            }
             when {
                 neverFrom.isEmpty() && preserved.isEmpty() ->
                     database.eventDao().deleteAll(until)

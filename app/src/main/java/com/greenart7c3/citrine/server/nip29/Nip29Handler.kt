@@ -106,6 +106,9 @@ object Nip29Handler {
         if (!GroupManager.isPrivileged(group, event.pubKey)) {
             return Nip29Result.Reject("restricted: missing permission to moderate group '${group.id}'")
         }
+        if (event.kind in Nip29.STATE_MUTATING_MODERATION_KINDS && event.createdAt < group.updatedAt) {
+            return Nip29Result.Reject("invalid: moderation event is older than current group state")
+        }
 
         return when (event.kind) {
             Nip29.KIND_PUT_USER -> Nip29Result.Accept { putUsers(event, group, server, db) }
@@ -133,14 +136,14 @@ object Nip29Handler {
 
     private suspend fun putUsers(event: Event, group: GroupState, server: CustomWebSocketServer, db: AppDatabase) {
         taggedPubkeys(event).forEach { tag ->
-            GroupManager.putUser(db, group.id, tag[1], GroupState.rolesFromPTag(tag))
+            GroupManager.putUser(db, group.id, tag[1], GroupState.rolesFromPTag(tag), event.createdAt)
         }
         GroupManager.scheduleRegen(server, group.id)
     }
 
     private suspend fun removeUsers(event: Event, group: GroupState, server: CustomWebSocketServer, db: AppDatabase) {
         taggedPubkeys(event).forEach { tag ->
-            GroupManager.removeUser(db, group.id, tag[1])
+            GroupManager.removeUser(db, group.id, tag[1], event.createdAt)
         }
         GroupManager.scheduleRegen(server, group.id)
     }
@@ -203,7 +206,7 @@ object Nip29Handler {
             arrayOf(arrayOf("h", groupId), arrayOf("p", pubkey))
         }
         val signed: Event = signer.sign(
-            createdAt = TimeUtils.now(),
+            createdAt = maxOf(TimeUtils.now(), GroupManager.get(groupId)?.updatedAt ?: 0L),
             kind = kind,
             tags = tags,
             content = "",

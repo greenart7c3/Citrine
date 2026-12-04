@@ -40,29 +40,39 @@ suspend fun GroupManager.createGroup(db: AppDatabase, groupId: String, event: Ev
     state
 }
 
-suspend fun GroupManager.putUser(db: AppDatabase, groupId: String, pubkey: String, roles: Set<String>) {
+suspend fun GroupManager.putUser(db: AppDatabase, groupId: String, pubkey: String, roles: Set<String>, createdAt: Long = TimeUtils.now()) {
     lockFor(groupId).withLock {
         val group = groups[groupId] ?: return
-        if (group.isDeleted) return
+        if (group.isDeleted || createdAt < group.updatedAt) return
+        val updated = group.copy(
+            members = group.members + (pubkey to roles),
+            updatedAt = maxOf(group.updatedAt, createdAt),
+        )
         db.groupDao().upsertMember(GroupMemberEntity(groupId, pubkey, roles.joinToString(",")))
-        groups[groupId] = group.copy(members = group.members + (pubkey to roles))
+        db.groupDao().upsertGroup(updated.toEntity())
+        groups[groupId] = updated
     }
 }
 
-suspend fun GroupManager.removeUser(db: AppDatabase, groupId: String, pubkey: String) {
+suspend fun GroupManager.removeUser(db: AppDatabase, groupId: String, pubkey: String, createdAt: Long = TimeUtils.now()) {
     lockFor(groupId).withLock {
         val group = groups[groupId] ?: return
-        if (group.isDeleted) return
+        if (group.isDeleted || createdAt < group.updatedAt) return
+        val updated = group.copy(
+            members = group.members - pubkey,
+            updatedAt = maxOf(group.updatedAt, createdAt),
+        )
         db.groupDao().deleteMember(groupId, pubkey)
-        groups[groupId] = group.copy(members = group.members - pubkey)
+        db.groupDao().upsertGroup(updated.toEntity())
+        groups[groupId] = updated
     }
 }
 
 suspend fun GroupManager.editMetadata(db: AppDatabase, groupId: String, event: Event) {
     lockFor(groupId).withLock {
         val group = groups[groupId] ?: return
-        if (group.isDeleted) return
-        val updated = group.applyMetadataTags(event.tags).copy(updatedAt = event.createdAt)
+        if (group.isDeleted || event.createdAt < group.updatedAt) return
+        val updated = group.applyMetadataTags(event.tags).copy(updatedAt = maxOf(group.updatedAt, event.createdAt))
         db.groupDao().upsertGroup(updated.toEntity())
         groups[groupId] = updated
     }

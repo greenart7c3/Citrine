@@ -9,6 +9,7 @@ import com.greenart7c3.citrine.database.EventEntity
 import com.greenart7c3.citrine.database.EventWithTags
 import com.greenart7c3.citrine.database.TagEntity
 import com.greenart7c3.citrine.server.CustomWebSocketServer
+import com.greenart7c3.citrine.server.EventVerifier
 import com.greenart7c3.citrine.server.Settings
 import com.greenart7c3.citrine.server.recordingConnection
 import com.greenart7c3.citrine.service.RelayIdentity
@@ -20,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -145,5 +147,72 @@ class Nip29SecurityTest {
             ),
         )
         assertFalse(GroupManager.canRead(dbEvent, strangerConn))
+    }
+
+    @Test
+    fun crossGroupModeration9005CannotCensorOtherGroupsOrGlobalEvents() = runBlocking {
+        seedPrivateHiddenGroup("attacker")
+        seedPrivateHiddenGroup("victim")
+        val targetId = "5".repeat(64)
+        val modId = "6".repeat(64)
+        db.eventDao().insertEvents(
+            listOf(EventEntity(modId, adminPub, 300L, Nip29.KIND_DELETE_EVENT, "", "0".repeat(128))),
+        )
+        db.eventDao().insertTags(
+            listOf(
+                TagEntity(pkEvent = modId, position = 0, col0Name = "h", col1Value = "attacker", col2Differentiator = null, col3Amount = null, col4Plus = emptyList(), kind = Nip29.KIND_DELETE_EVENT),
+                TagEntity(pkEvent = modId, position = 1, col0Name = "e", col1Value = targetId, col2Differentiator = null, col3Amount = null, col4Plus = emptyList(), kind = Nip29.KIND_DELETE_EVENT),
+            ),
+        )
+
+        val verifier = EventVerifier(db, verifySignature = { true })
+        val victimGroupEvent = Event(targetId, memberPub, 250L, 9, arrayOf(arrayOf("h", "victim")), "hi", "0".repeat(128))
+        val globalEvent = Event(targetId, memberPub, 250L, 1, emptyArray(), "global", "0".repeat(128))
+        val attackerGroupEvent = Event(targetId, memberPub, 250L, 9, arrayOf(arrayOf("h", "attacker")), "same", "0".repeat(128))
+
+        assertEquals(CustomWebSocketServer.VerificationResult.Valid, verifier.verify(victimGroupEvent, null, shouldVerify = true, fromAggregator = false))
+        assertEquals(CustomWebSocketServer.VerificationResult.Valid, verifier.verify(globalEvent, null, shouldVerify = true, fromAggregator = false))
+        assertEquals(CustomWebSocketServer.VerificationResult.Deleted, verifier.verify(attackerGroupEvent, null, shouldVerify = true, fromAggregator = false))
+    }
+
+    @Test
+    fun outOfOrderModerationEventIsRejectedAndTimestampAdvances() = runBlocking {
+        seedPrivateHiddenGroup("ordered")
+        val staleEdit = Event(
+            id = "7".repeat(64),
+            pubKey = adminPub,
+            createdAt = 50L,
+            kind = Nip29.KIND_EDIT_METADATA,
+            tags = arrayOf(arrayOf("h", "ordered"), arrayOf("public")),
+            content = "",
+            sig = "0".repeat(128),
+        )
+        assertTrue(Nip29Handler.process(staleEdit, server, db) is Nip29Result.Reject)
+
+        val freshRemove = Event(
+            id = "8".repeat(64),
+            pubKey = adminPub,
+            createdAt = 250L,
+            kind = Nip29.KIND_REMOVE_USER,
+            tags = arrayOf(arrayOf("h", "ordered"), arrayOf("p", memberPub)),
+            content = "",
+            sig = "0".repeat(128),
+        )
+        val accept = Nip29Handler.process(freshRemove, server, db)
+        assertTrue(accept is Nip29Result.Accept)
+        GroupManager.removeUser(db, "ordered", memberPub, 250L)
+        assertEquals(250L, GroupManager.get("ordered")?.updatedAt)
+        assertFalse(GroupManager.get("ordered")?.isMember(memberPub) == true)
+
+        val replayPut = Event(
+            id = "9".repeat(64),
+            pubKey = adminPub,
+            createdAt = 200L,
+            kind = Nip29.KIND_PUT_USER,
+            tags = arrayOf(arrayOf("h", "ordered"), arrayOf("p", memberPub)),
+            content = "",
+            sig = "0".repeat(128),
+        )
+        assertTrue(Nip29Handler.process(replayPut, server, db) is Nip29Result.Reject)
     }
 }
