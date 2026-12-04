@@ -2,6 +2,8 @@ package com.greenart7c3.citrine.service
 
 import com.greenart7c3.citrine.data.RelayClient
 import com.greenart7c3.citrine.logs.Log
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
 import com.vitorpamplona.quartz.nip01Core.relay.client.listeners.RelayConnectionListener
 import com.vitorpamplona.quartz.nip01Core.relay.client.single.IRelayClient
@@ -24,6 +26,7 @@ internal suspend fun batchFetchRelayLists(
     pubkeys: Set<String>,
     relays: List<NormalizedRelayUrl>,
     timeoutMs: Long,
+    verifySignature: (Event) -> Boolean = { it.verify() },
 ): Map<String, AdvertisedRelayListEvent> {
     if (pubkeys.isEmpty() || relays.isEmpty()) return emptyMap()
     if (!relayClient.client.isActive()) relayClient.client.connect()
@@ -38,16 +41,18 @@ internal suspend fun batchFetchRelayLists(
         override suspend fun onIncomingMessage(relay: IRelayClient, msgStr: String, msg: Message) {
             when (msg) {
                 is EventMessage -> {
-                    if (msg.subId != subId) return
-                    val ev = msg.event as? AdvertisedRelayListEvent ?: return
-                    val prev = results[ev.pubKey]
-                    if (prev == null || prev.createdAt < ev.createdAt) {
-                        results[ev.pubKey] = ev
+                    val ev = (msg.event as? AdvertisedRelayListEvent)?.takeIf {
+                        msg.subId == subId && it.pubKey in pubkeys && verifySignature(it)
+                    }
+                    if (ev != null) {
+                        val prev = results[ev.pubKey]
+                        if (prev == null || prev.createdAt < ev.createdAt) {
+                            results[ev.pubKey] = ev
+                        }
                     }
                 }
                 is EoseMessage -> {
-                    if (msg.subId != subId) return
-                    if (expected.contains(relay.url)) {
+                    if (msg.subId == subId && expected.contains(relay.url)) {
                         eoseSeen.add(relay.url)
                         if (eoseSeen.size >= expected.size) {
                             done.complete(Unit)
@@ -106,6 +111,7 @@ internal suspend fun batchFetchMetadata(
     relayClient: RelayClient,
     relayToAuthors: Map<NormalizedRelayUrl, Set<String>>,
     timeoutMs: Long,
+    verifySignature: (Event) -> Boolean = { it.verify() },
 ): Map<String, MetadataEvent> {
     if (relayToAuthors.isEmpty()) return emptyMap()
     if (!relayClient.client.isActive()) relayClient.client.connect()
@@ -120,16 +126,19 @@ internal suspend fun batchFetchMetadata(
         override suspend fun onIncomingMessage(relay: IRelayClient, msgStr: String, msg: Message) {
             when (msg) {
                 is EventMessage -> {
-                    if (msg.subId != subId) return
-                    val ev = msg.event as? MetadataEvent ?: return
-                    val prev = results[ev.pubKey]
-                    if (prev == null || prev.createdAt < ev.createdAt) {
-                        results[ev.pubKey] = ev
+                    val expectedAuthors = relayToAuthors[relay.url]
+                    val ev = (msg.event as? MetadataEvent)?.takeIf {
+                        msg.subId == subId && expectedAuthors?.contains(it.pubKey) == true && verifySignature(it)
+                    }
+                    if (ev != null) {
+                        val prev = results[ev.pubKey]
+                        if (prev == null || prev.createdAt < ev.createdAt) {
+                            results[ev.pubKey] = ev
+                        }
                     }
                 }
                 is EoseMessage -> {
-                    if (msg.subId != subId) return
-                    if (expected.contains(relay.url)) {
+                    if (msg.subId == subId && expected.contains(relay.url)) {
                         eoseSeen.add(relay.url)
                         if (eoseSeen.size >= expected.size) {
                             done.complete(Unit)

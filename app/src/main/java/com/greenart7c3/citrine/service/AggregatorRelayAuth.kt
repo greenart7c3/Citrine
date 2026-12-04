@@ -6,6 +6,7 @@ import com.greenart7c3.citrine.data.RelayClient
 import com.greenart7c3.citrine.logs.Log
 import com.greenart7c3.citrine.server.Settings
 import com.vitorpamplona.quartz.nip01Core.relay.client.auth.RelayAuthenticator
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip42RelayAuth.RelayAuthEvent
 import com.vitorpamplona.quartz.nip55AndroidSigner.client.NostrSignerExternal
 import java.util.concurrent.ConcurrentHashMap
@@ -24,11 +25,31 @@ internal class AggregatorRelayAuth {
 
     private val lastSignedAuthByRelay: ConcurrentHashMap<String, Pair<String, RelayAuthEvent>> = ConcurrentHashMap()
 
+    private val trustedRelayUrls: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     @Volatile var activityLauncher: ((Intent) -> Unit)? = null
+
+    fun updateTrustedRelays(relays: Collection<String>) {
+        val normalized = relays.mapNotNull { normalizeUrl(it) }.toSet()
+        trustedRelayUrls.addAll(normalized)
+        trustedRelayUrls.retainAll(normalized)
+    }
+
+    internal fun isTrustedAuthRelay(relayUrl: String): Boolean {
+        val normalized = normalizeUrl(relayUrl) ?: return false
+        if (normalized in trustedRelayUrls) return true
+        val configured = Settings.relayAggregatorExtraRelays +
+            Settings.relayAggregatorSourceRelays +
+            Settings.relayAggregatorIndexerRelays
+        return configured.any { normalizeUrl(it) == normalized }
+    }
+
+    private fun normalizeUrl(raw: String): String? = RelayUrlNormalizer.normalizeOrNull(raw)?.url
 
     fun destroy() {
         dropInstalledAuthenticator()
         lastSignedAuthByRelay.clear()
+        trustedRelayUrls.clear()
     }
 
     private fun dropInstalledAuthenticator() {
@@ -58,6 +79,10 @@ internal class AggregatorRelayAuth {
         Log.d(TAG, "Installing RelayAuthenticator for $pubkey via $pkg")
         authenticator = RelayAuthenticator(relayClient.client, scope) { relay, template, _ ->
             val relayUrl = relay.url
+            if (!isTrustedAuthRelay(relayUrl)) {
+                Log.w(TAG, "Refusing NIP-42 AUTH challenge from untrusted relay $relayUrl")
+                return@RelayAuthenticator emptyList()
+            }
             val challenge = template.tags.firstOrNull { it.size > 1 && it[0] == "challenge" }?.get(1)
             if (challenge != null) {
                 val cached = lastSignedAuthByRelay[relayUrl]

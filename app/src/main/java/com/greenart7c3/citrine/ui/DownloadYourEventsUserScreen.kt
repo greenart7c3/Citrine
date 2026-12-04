@@ -461,17 +461,24 @@ private fun startDownload(
     Citrine.job = appScope.launch {
         EventDownloader.setProgress("Connecting to ${relays.size} relays")
 
-        RelayAuthenticator(relayClient.client, appScope) { _, template, _ ->
+        val allowedRelayUrls = relays.map { it.url }.toSet()
+        val authenticator = RelayAuthenticator(relayClient.client, appScope) { relay, template, _ ->
+            if (relay.url !in allowedRelayUrls) return@RelayAuthenticator emptyList()
             val authSigner = if (signer is NostrSignerExternal) signer else NostrSignerInternal(KeyPair())
             val event = authSigner.sign(template)
             listOf(event)
         }
 
-        EventDownloader.fetchEvents(
-            signer = signer,
-            relays = relays,
-            downloadTaggedEvents = downloadTaggedEvents,
-        )
+        try {
+            EventDownloader.fetchEvents(
+                signer = signer,
+                relays = relays,
+                downloadTaggedEvents = downloadTaggedEvents,
+            )
+        } finally {
+            authenticator.destroy()
+            Citrine.isImportingEvents = false
+        }
     }
 }
 

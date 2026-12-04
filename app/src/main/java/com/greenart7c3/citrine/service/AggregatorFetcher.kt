@@ -8,6 +8,7 @@ import com.greenart7c3.citrine.database.toEvent
 import com.greenart7c3.citrine.logs.Log
 import com.greenart7c3.citrine.server.Settings
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.fetchFirst
 import com.vitorpamplona.quartz.nip01Core.relay.client.single.newSubId
@@ -21,7 +22,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TAG = "RelayAggregator"
 
-internal class AggregatorFetcher(private val relayClient: RelayClient) {
+internal class AggregatorFetcher(
+    private val relayClient: RelayClient,
+    private val verifySignature: (Event) -> Boolean = { it.verify() },
+) {
+    internal fun isVerifiedMatch(event: Event?, expectedKind: Int, expectedPubkey: String): Boolean {
+        if (event == null || event.kind != expectedKind || event.pubKey != expectedPubkey) return false
+        return verifySignature(event)
+    }
     fun normalizeRemote(raw: String): NormalizedRelayUrl? {
         val n = RelayUrlNormalizer.normalizeOrNull(raw) ?: return null
         if (relayClient.isPrivateIp(n.url)) return null
@@ -56,7 +64,7 @@ internal class AggregatorFetcher(private val relayClient: RelayClient) {
         return try {
             withTimeoutOrNull(BATCH_FETCH_TIMEOUT_MS) {
                 relayClient.client.fetchFirst(subId, relays.associateWith { filters })
-            }
+            }?.takeIf { isVerifiedMatch(it, kind, pubkey) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -144,8 +152,9 @@ internal class AggregatorFetcher(private val relayClient: RelayClient) {
         } finally {
             runCatching { relayClient.client.unsubscribe(subId) }
         }
-        fetched?.let { CustomWebSocketService.server?.innerProcessEvent(it, null, fromAggregator = true) }
-        return newerOf(cached, fetched as? ContactListEvent)
+        val verified = fetched?.takeIf { isVerifiedMatch(it, ContactListEvent.KIND, pubkey) } as? ContactListEvent
+        verified?.let { CustomWebSocketService.server?.innerProcessEvent(it, null, fromAggregator = true) }
+        return newerOf(cached, verified)
     }
 
     suspend fun loadOrBootstrapMuteList(dao: EventDao, pubkey: String): Event? {
@@ -171,8 +180,9 @@ internal class AggregatorFetcher(private val relayClient: RelayClient) {
         } finally {
             runCatching { relayClient.client.unsubscribe(subId) }
         }
-        fetched?.let { CustomWebSocketService.server?.innerProcessEvent(it, null, fromAggregator = true) }
-        return newerOf(cached, fetched)
+        val verified = fetched?.takeIf { isVerifiedMatch(it, 10000, pubkey) }
+        verified?.let { CustomWebSocketService.server?.innerProcessEvent(it, null, fromAggregator = true) }
+        return newerOf(cached, verified)
     }
 
     private fun <T : Event> newerOf(cached: T?, fetched: T?): T? = when {

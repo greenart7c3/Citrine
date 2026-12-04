@@ -9,6 +9,7 @@ import com.greenart7c3.citrine.data.RelayClient
 import com.greenart7c3.citrine.database.AppDatabase
 import com.greenart7c3.citrine.database.EventDao
 import com.greenart7c3.citrine.logs.Log
+import com.greenart7c3.citrine.server.CustomWebSocketServer
 import com.greenart7c3.citrine.server.Settings
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
@@ -19,6 +20,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.Message
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip02FollowList.ContactListEvent
+import com.vitorpamplona.quartz.nip40Expiration.isExpired
 import com.vitorpamplona.quartz.utils.TimeUtils
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -231,12 +233,12 @@ object RelayAggregator {
         scope.launch {
             for (ev in channel) {
                 try {
-                    if (muteList.shouldDropForMute(ev)) {
+                    if (ev.isExpired() || muteList.shouldDropForMute(ev)) {
                         droppedEvents.incrementAndGet()
                         continue
                     }
-                    CustomWebSocketService.server?.innerProcessEvent(ev, null, fromAggregator = true)
-                    if (isNewerOwnerMuteList(ev)) {
+                    val result = CustomWebSocketService.server?.innerProcessEvent(ev, null, fromAggregator = true)
+                    if (result == CustomWebSocketServer.VerificationResult.Valid && isNewerOwnerMuteList(ev)) {
                         muteList.scheduleMuteListRefresh(database)
                     }
                 } catch (e: CancellationException) {
@@ -580,6 +582,7 @@ object RelayAggregator {
         } else {
             planOwnerSubscriptions(dao, aggPubkey)
         }
+        updateTrustedAuthRelays(extraRelays, noPubkeyMode, aggPubkey, plan)
 
         publishStatus(phase = AggregatorPhase.REFRESHING)
 
@@ -596,6 +599,26 @@ object RelayAggregator {
 
         val newSubscribedRelays = subscriptions.commit(newActiveSubs)
         finishRefresh(database, refreshStartMs, newSubscribedRelays.size, noPubkeyMode, aggPubkey, plan.ownerFollows)
+    }
+
+    private fun updateTrustedAuthRelays(
+        extraRelays: Set<NormalizedRelayUrl>,
+        noPubkeyMode: Boolean,
+        aggPubkey: String,
+        plan: SubscriptionPlan,
+    ) {
+        val ownerRelays = if (noPubkeyMode) {
+            emptySet()
+        } else {
+            val ownerList = plan.relayLists.of(aggPubkey)
+            (ownerList?.readRelays().orEmpty() + ownerList?.writeRelays().orEmpty()).toSet()
+        }
+        relayAuth.updateTrustedRelays(
+            extraRelays.map { it.url } +
+                fetcher.aggregatorSourceRelays().map { it.url } +
+                fetcher.indexerRelaysOrDefaults().map { it.url } +
+                ownerRelays,
+        )
     }
 
     private fun kindsExceptMetadataAndContactsFetchedWithoutSince(): List<Int> = Settings.relayAggregatorKinds.toList() -
