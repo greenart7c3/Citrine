@@ -15,6 +15,7 @@ import com.greenart7c3.citrine.R
 import com.greenart7c3.citrine.data.RelayClient
 import com.greenart7c3.citrine.logs.Log
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.fetchFirst
 import com.vitorpamplona.quartz.nip01Core.relay.client.listeners.RelayConnectionListener
@@ -174,8 +175,10 @@ object EventDownloader {
             relays.associateWith { filters },
         )
         event?.let {
-            storeInBackground(it)
-            result = it as AdvertisedRelayListEvent
+            if (it is AdvertisedRelayListEvent && it.pubKey == signer.pubKey && it.verify()) {
+                storeInBackground(it)
+                result = it
+            }
         }
 
         relayClient.client.unsubscribe(subId)
@@ -208,8 +211,10 @@ object EventDownloader {
             relays.associateWith { filters },
         )
         event?.let {
-            storeInBackground(it)
-            result = it as ContactListEvent
+            if (it is ContactListEvent && it.pubKey == signer.pubKey && it.verify()) {
+                storeInBackground(it)
+                result = it
+            }
         }
         relayClient.client.unsubscribe(subId)
         return result
@@ -417,8 +422,9 @@ class RelayClientSubscription(
 
     override suspend fun onIncomingMessage(relay: IRelayClient, msgStr: String, msg: Message) {
         if (msg is EventMessage && this.subId == msg.subId) {
+            if (!matchesRequestedAuthorOrTag(msg.event)) return
             received++
-            if (msg.event.createdAt < oldestTimestamp) {
+            if (msg.event.createdAt <= until && msg.event.createdAt < oldestTimestamp) {
                 oldestTimestamp = msg.event.createdAt
             }
             eventConsumer(msg.event)
@@ -442,6 +448,9 @@ class RelayClientSubscription(
     override fun onSent(relay: IRelayClient, cmdStr: String, cmd: Command, success: Boolean) {
         super.onSent(relay, cmdStr, cmd, success)
     }
+
+    private fun matchesRequestedAuthorOrTag(event: Event): Boolean = event.pubKey == authorPubKey ||
+        (downloadTaggedEvents && event.tags.any { it.size > 1 && it[0] == "p" && it[1] == authorPubKey })
 
     fun updateFilter() {
         val filters = mutableListOf(

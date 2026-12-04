@@ -13,6 +13,8 @@ import com.greenart7c3.citrine.database.AppDatabase
 import com.greenart7c3.citrine.database.HistoryDatabase
 import com.greenart7c3.citrine.database.toEventWithTags
 import com.greenart7c3.citrine.logs.Log
+import com.greenart7c3.citrine.server.nip29.GroupManager
+import com.greenart7c3.citrine.server.nip29.Nip29
 import com.greenart7c3.citrine.service.EventBroadcastWorker
 import com.greenart7c3.citrine.utils.isEligibleForExternalBroadcast
 import com.greenart7c3.citrine.utils.isEphemeral
@@ -26,7 +28,10 @@ import com.vitorpamplona.quartz.nip01Core.tags.aTag.taggedAddresses
 import com.vitorpamplona.quartz.nip01Core.tags.events.taggedEvents
 import com.vitorpamplona.quartz.nip01Core.tags.people.taggedUsers
 import com.vitorpamplona.quartz.nip02FollowList.ContactListEvent
+import com.vitorpamplona.quartz.nip18Reposts.GenericRepostEvent
+import com.vitorpamplona.quartz.nip18Reposts.RepostEvent
 import com.vitorpamplona.quartz.nip40Expiration.isExpired
+import com.vitorpamplona.quartz.nip70ProtectedEvts.isProtected
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -71,13 +76,46 @@ private fun pubkeysAllowed(event: Event): Boolean {
     return true
 }
 
-private fun policyAllows(event: Event): Boolean = kindAndBanListsAllow(event) && pubkeysAllowed(event)
+private fun sizeAndTagsAllow(event: Event): Boolean {
+    val contentAllowed = Settings.maxEventSize <= 0 || event.content.length <= Settings.maxEventSize
+    if (!contentAllowed || event.tags.size > EventRepository.MAX_EVENT_TAGS) return false
+    var tagChars = 0L
+    for (tag in event.tags) {
+        for (value in tag) {
+            tagChars += value.length
+            if (tagChars > EventRepository.MAX_EVENT_TAG_CHARS) return false
+        }
+    }
+    return true
+}
+
+private fun embedsProtectedEvent(event: Event): Boolean {
+    if (event.kind != RepostEvent.KIND && event.kind != GenericRepostEvent.KIND) return false
+    val embedded = runCatching { Event.fromJson(event.content) }.getOrNull() ?: return false
+    return embedded.isProtected()
+}
+
+private fun targetsManagedNip29Group(event: Event): Boolean {
+    val groupIds = GroupManager.groupIdsOf(event)
+    if (groupIds.isEmpty()) return false
+    if (!GroupManager.isLoaded || event.kind == Nip29.KIND_CREATE_GROUP) return true
+    return groupIds.any { GroupManager.get(it) != null }
+}
+
+private fun deleteTagsOwnedByAuthor(event: Event): Boolean = !event.shouldDelete() || event.taggedAddresses().all { it.pubKeyHex == event.pubKey }
+
+private fun basicPolicyAllows(event: Event): Boolean = sizeAndTagsAllow(event) && kindAndBanListsAllow(event) && pubkeysAllowed(event)
+
+private fun protocolPolicyAllows(event: Event): Boolean = !embedsProtectedEvent(event) && !targetsManagedNip29Group(event) && deleteTagsOwnedByAuthor(event)
+
+private fun policyAllows(event: Event): Boolean = basicPolicyAllows(event) && protocolPolicyAllows(event)
 
 internal class EventStore(
     private val appDatabase: AppDatabase,
     private val context: Context,
     private val onEphemeralEventStored: () -> Unit,
     private val historyDatabase: () -> AppDatabase = { HistoryDatabase.getDatabase(context) },
+    private val verifySignature: (Event) -> Boolean = { it.verify() },
 ) {
     @Volatile private var cachedIsOffline: Boolean = false
 
@@ -144,7 +182,7 @@ internal class EventStore(
     private suspend fun verifyInParallel(filtered: List<Event>): List<Event> = withContext(Dispatchers.Default) {
         val sem = Semaphore(Runtime.getRuntime().availableProcessors().coerceAtLeast(1))
         filtered.map { e ->
-            async { sem.withPermit { if (e.verify()) e else null } }
+            async { sem.withPermit { if (verifySignature(e)) e else null } }
         }.awaitAll().filterNotNull()
     }
 
@@ -170,9 +208,17 @@ internal class EventStore(
                     addressableDeleted.add(e.id)
                 }
             }
+            if (e.shouldDelete() && !allTaggedEventsOwnedByAuthor(e)) {
+                addressableDeleted.add(e.id)
+            }
         }
 
         return candidates.filter { it.id !in addressableDeleted }
+    }
+
+    private suspend fun allTaggedEventsOwnedByAuthor(event: Event): Boolean = event.taggedEvents().all { tagged ->
+        val existingOwner = appDatabase.eventDao().getPubkeyById(tagged.eventId)
+        existingOwner == null || existingOwner == event.pubKey
     }
 
     private suspend fun isNewestReplaceable(e: Event): Boolean = if (e.isParameterizedReplaceable()) {
