@@ -56,6 +56,13 @@ static ONION_TASK: Mutex<Option<tokio::task::JoinHandle<()>>> = Mutex::new(None)
 static ONION_NICKNAME: &str = "citrine";
 static INIT_ONCE: Once = Once::new();
 
+const MAX_CONCURRENT_SOCKS_CONNECTIONS: usize = 64;
+const SOCKS_HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const SOCKS_ACCEPT_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(50);
+const MAX_CONCURRENT_ONION_STREAMS: usize = 64;
+const ONION_LOCAL_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const ONION_MAX_STREAMS_PER_CIRCUIT: u32 = 64;
+
 // ============================================================================
 // Logging
 // ============================================================================
@@ -538,13 +545,26 @@ pub extern "C" fn Java_com_greenart7c3_citrine_tor_ArtiNative_startSocksProxy<'c
 
     let handle = runtime.spawn(async move {
         log_info!("Sufficiently bootstrapped; system SOCKS now functional");
+        let permits = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_SOCKS_CONNECTIONS));
 
         loop {
             match listener.accept().await {
                 Ok((stream, _peer_addr)) => {
+                    let permit = match Arc::clone(&permits).try_acquire_owned() {
+                        Ok(p) => p,
+                        Err(_) => {
+                            log_error!(
+                                "SOCKS connection limit ({}) reached; dropping connection",
+                                MAX_CONCURRENT_SOCKS_CONNECTIONS
+                            );
+                            drop(stream);
+                            continue;
+                        }
+                    };
                     let client_clone = Arc::clone(&client);
                     let credentials = Arc::clone(&credentials);
                     let h = tokio::spawn(async move {
+                        let _permit = permit;
                         if let Err(e) = handle_socks_connection(stream, client_clone, credentials).await {
                             log_error!("SOCKS connection error: {:?}", e);
                         }
@@ -554,8 +574,8 @@ pub extern "C" fn Java_com_greenart7c3_citrine_tor_ArtiNative_startSocksProxy<'c
                     handlers.push(h);
                 }
                 Err(e) => {
-                    log_error!("Failed to accept SOCKS connection: {:?}", e);
-                    break;
+                    log_error!("Transient error accepting SOCKS connection (retrying): {:?}", e);
+                    tokio::time::sleep(SOCKS_ACCEPT_RETRY_DELAY).await;
                 }
             }
         }
@@ -668,69 +688,82 @@ async fn authenticate_socks_client(
     Ok(())
 }
 
+async fn authenticate_and_read_request(
+    stream: &mut tokio::net::TcpStream,
+    credentials: &SocksCredentials,
+    timeout: std::time::Duration,
+) -> Result<(String, u16)> {
+    tokio::time::timeout(timeout, async {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        authenticate_socks_client(stream, credentials).await?;
+
+        let mut buf = [0u8; 512];
+        let n = stream.read(&mut buf).await?;
+        if n < 10 {
+            return Err(anyhow::anyhow!("Invalid SOCKS request"));
+        }
+
+        let version = buf[0];
+        let cmd = buf[1];
+        let atyp = buf[3];
+
+        if version != 0x05 {
+            return Err(anyhow::anyhow!("Unsupported SOCKS version: {}", version));
+        }
+
+        if cmd != 0x01 {
+            stream.write_all(&[0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0]).await?;
+            return Err(anyhow::anyhow!("Unsupported SOCKS command: {}", cmd));
+        }
+
+        match atyp {
+            0x01 => {
+                let ip = format!("{}.{}.{}.{}", buf[4], buf[5], buf[6], buf[7]);
+                let port = u16::from_be_bytes([buf[8], buf[9]]);
+                Ok((ip, port))
+            }
+            0x03 => {
+                let len = buf[4] as usize;
+                if n < 5 + len + 2 {
+                    return Err(anyhow::anyhow!("Invalid domain name length"));
+                }
+                let domain = String::from_utf8_lossy(&buf[5..5 + len]).to_string();
+                let port = u16::from_be_bytes([buf[5 + len], buf[5 + len + 1]]);
+                Ok((domain, port))
+            }
+            0x04 => {
+                if n < 22 {
+                    stream.write_all(&[0x05, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0]).await?;
+                    return Err(anyhow::anyhow!("Truncated IPv6 request"));
+                }
+                let ip = format!(
+                    "{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}",
+                    buf[4], buf[5], buf[6], buf[7], buf[8], buf[9], buf[10], buf[11],
+                    buf[12], buf[13], buf[14], buf[15], buf[16], buf[17], buf[18], buf[19]
+                );
+                let port = u16::from_be_bytes([buf[20], buf[21]]);
+                Ok((ip, port))
+            }
+            _ => {
+                stream.write_all(&[0x05, 0x08, 0x00, 0x01, 0, 0, 0, 0, 0, 0]).await?;
+                Err(anyhow::anyhow!("Unsupported address type: {}", atyp))
+            }
+        }
+    })
+    .await
+    .map_err(|_| anyhow::anyhow!("SOCKS handshake timed out"))?
+}
+
 async fn handle_socks_connection(
     mut stream: tokio::net::TcpStream,
     client: Arc<TorClient<PreferredRuntime>>,
     credentials: Arc<SocksCredentials>,
 ) -> Result<()> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::AsyncWriteExt;
 
-    let mut buf = [0u8; 512];
-
-    authenticate_socks_client(&mut stream, &credentials).await?;
-
-    // Read request
-    let n = stream.read(&mut buf).await?;
-    if n < 10 {
-        return Err(anyhow::anyhow!("Invalid SOCKS request"));
-    }
-
-    let version = buf[0];
-    let cmd = buf[1];
-    let atyp = buf[3];
-
-    if version != 0x05 {
-        return Err(anyhow::anyhow!("Unsupported SOCKS version: {}", version));
-    }
-
-    if cmd != 0x01 {
-        stream.write_all(&[0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0]).await?;
-        return Err(anyhow::anyhow!("Unsupported SOCKS command: {}", cmd));
-    }
-
-    let (target_host, target_port) = match atyp {
-        0x01 => {
-            let ip = format!("{}.{}.{}.{}", buf[4], buf[5], buf[6], buf[7]);
-            let port = u16::from_be_bytes([buf[8], buf[9]]);
-            (ip, port)
-        }
-        0x03 => {
-            let len = buf[4] as usize;
-            if n < 5 + len + 2 {
-                return Err(anyhow::anyhow!("Invalid domain name length"));
-            }
-            let domain = String::from_utf8_lossy(&buf[5..5 + len]).to_string();
-            let port = u16::from_be_bytes([buf[5 + len], buf[5 + len + 1]]);
-            (domain, port)
-        }
-        0x04 => {
-            if n < 22 {
-                stream.write_all(&[0x05, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0]).await?;
-                return Err(anyhow::anyhow!("Truncated IPv6 request"));
-            }
-            let ip = format!(
-                "{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}",
-                buf[4], buf[5], buf[6], buf[7], buf[8], buf[9], buf[10], buf[11],
-                buf[12], buf[13], buf[14], buf[15], buf[16], buf[17], buf[18], buf[19]
-            );
-            let port = u16::from_be_bytes([buf[20], buf[21]]);
-            (ip, port)
-        }
-        _ => {
-            stream.write_all(&[0x05, 0x08, 0x00, 0x01, 0, 0, 0, 0, 0, 0]).await?;
-            return Err(anyhow::anyhow!("Unsupported address type: {}", atyp));
-        }
-    };
+    let (target_host, target_port) =
+        authenticate_and_read_request(&mut stream, &credentials, SOCKS_HANDSHAKE_TIMEOUT).await?;
 
     let tor_stream = match client.connect((target_host.as_str(), target_port)).await {
         Ok(s) => s,
@@ -843,7 +876,7 @@ pub extern "C" fn Java_com_greenart7c3_citrine_tor_ArtiNative_startOnionService<
         }
     };
 
-    let svc_config = match OnionServiceConfigBuilder::default().nickname(nickname).build() {
+    let svc_config = match build_onion_service_config(nickname) {
         Ok(c) => c,
         Err(e) => {
             log_error!("Failed to build onion service config: {:?}", e);
@@ -886,11 +919,25 @@ pub extern "C" fn Java_com_greenart7c3_citrine_tor_ArtiNative_startOnionService<
         };
 
         let handle = runtime.spawn(async move {
-            // Per-stream work runs in its own task, so one slow client cannot
-            // stall the other rendezvous requests.
+            // Per-stream work runs in its own task, bounded by a semaphore so
+            // remote onion clients cannot exhaust local file descriptors or tasks.
+            let permits = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_ONION_STREAMS));
             let mut stream_requests = handle_rend_requests(rend_requests);
             while let Some(request) = stream_requests.next().await {
+                let permit = match Arc::clone(&permits).try_acquire_owned() {
+                    Ok(p) => p,
+                    Err(_) => {
+                        log_error!(
+                            "Onion service stream limit ({}) reached; rejecting stream",
+                            MAX_CONCURRENT_ONION_STREAMS
+                        );
+                        let end = End::new_with_reason(EndReason::RESOURCELIMIT);
+                        let _ = request.reject(end).await;
+                        continue;
+                    }
+                };
                 let h = tokio::spawn(async move {
+                    let _permit = permit;
                     if let Err(e) = handle_onion_stream(request, virtual_port, target_port).await {
                         log_error!("Onion service stream error: {:?}", e);
                     }
@@ -913,6 +960,15 @@ pub extern "C" fn Java_com_greenart7c3_citrine_tor_ArtiNative_startOnionService<
         log_info!("Onion service launched");
     }
     outcome
+}
+
+fn build_onion_service_config(
+    nickname: HsNickname,
+) -> std::result::Result<arti_client::config::onion_service::OnionServiceConfig, tor_config::ConfigBuildError> {
+    OnionServiceConfigBuilder::default()
+        .nickname(nickname)
+        .max_concurrent_streams_per_circuit(ONION_MAX_STREAMS_PER_CIRCUIT)
+        .build()
 }
 
 /// Forwards one onion service stream request to the local relay port.
@@ -942,15 +998,28 @@ async fn handle_onion_stream(
         }
     };
 
-    let mut local_stream = match tokio::net::TcpStream::connect(("127.0.0.1", target_port)).await {
-        Ok(s) => s,
-        Err(e) => {
+    let mut local_stream = match tokio::time::timeout(
+        ONION_LOCAL_CONNECT_TIMEOUT,
+        tokio::net::TcpStream::connect(("127.0.0.1", target_port)),
+    )
+    .await
+    {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => {
             let end = End::new_with_reason(EndReason::DONE);
             let _ = request.reject(end).await;
             return Err(anyhow::anyhow!(
                 "Local relay connect to 127.0.0.1:{} failed: {}",
                 target_port,
                 e
+            ));
+        }
+        Err(_) => {
+            let end = End::new_with_reason(EndReason::TIMEOUT);
+            let _ = request.reject(end).await;
+            return Err(anyhow::anyhow!(
+                "Local relay connect to 127.0.0.1:{} timed out",
+                target_port
             ));
         }
     };
@@ -1255,5 +1324,32 @@ mod tests {
             &expected_preemptive.build().unwrap(),
             "preemptive exit circuits should be disabled to avoid idle circuit churn"
         );
+    }
+
+    #[tokio::test]
+    async fn slow_preauth_client_times_out_before_tor_use() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            authenticate_and_read_request(
+                &mut stream,
+                &credentials(),
+                std::time::Duration::from_millis(50),
+            )
+            .await
+        });
+        let _idle_client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let res = server.await.unwrap();
+        assert!(res.is_err());
+        assert!(res.unwrap_err().to_string().contains("timed out"));
+    }
+
+    #[test]
+    fn onion_service_config_builds_with_stream_cap() {
+        let nickname: HsNickname = ONION_NICKNAME.parse().unwrap();
+        let cfg = build_onion_service_config(nickname)
+            .expect("onion service config with stream cap should build cleanly");
+        assert_eq!(*cfg.max_concurrent_streams_per_circuit(), ONION_MAX_STREAMS_PER_CIRCUIT);
     }
 }
