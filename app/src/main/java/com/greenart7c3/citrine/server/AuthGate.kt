@@ -66,24 +66,19 @@ object AuthGate {
 
     private fun nip29Check(filter: EventFilter, connection: Connection): Denial? {
         if (!GroupManager.hasGroups()) return null
-        val hGroups = filter.tags["h"].orEmpty().mapNotNull { GroupManager.get(it) }
-        val inviteDenial = if (filter.kinds.any { it in Nip29.INVITE_SECRET_KINDS } && hGroups.isNotEmpty()) {
-            inviteSecretDenial(hGroups, connection)
+        val visibleHGroups = filter.tags["h"].orEmpty()
+            .mapNotNull { GroupManager.get(it) }
+            .filter { !it.isHidden }
+        val inviteDenial = if (filter.kinds.any { it in Nip29.INVITE_SECRET_KINDS } && visibleHGroups.isNotEmpty()) {
+            inviteSecretDenial(visibleHGroups, connection)
         } else {
             null
         }
-        return inviteDenial ?: protectedGroupDenial(filter, hGroups, connection)
+        return inviteDenial ?: protectedGroupDenial(visibleHGroups, connection)
     }
 
-    private fun protectedGroupDenial(filter: EventFilter, hGroups: List<GroupState>, connection: Connection): Denial? {
-        val contentGroups = hGroups.filter { it.isPrivate }
-        val metadataGroups = if (filter.kinds.any { it in Nip29.METADATA_KINDS }) {
-            filter.tags["d"].orEmpty().mapNotNull { GroupManager.get(it) }
-                .filter { it.isHidden }
-        } else {
-            emptyList()
-        }
-        val protectedGroups = contentGroups + metadataGroups
+    private fun protectedGroupDenial(hGroups: List<GroupState>, connection: Connection): Denial? {
+        val protectedGroups = hGroups.filter { it.isPrivate }
         if (protectedGroups.isEmpty()) return null
         if (connection.users.isEmpty()) return Denial.AUTH_REQUIRED
         val allowed = protectedGroups.all { group ->

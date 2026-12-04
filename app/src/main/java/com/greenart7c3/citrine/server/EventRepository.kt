@@ -276,6 +276,7 @@ object EventRepository {
         clientLimit: Int?,
         awaitRoom: suspend () -> Unit = {},
         excludePrivateKinds: Boolean = false,
+        shouldEmit: ((EventWithTags) -> Boolean)? = null,
         onBatch: suspend (List<EventWithTags>) -> Unit,
     ): Int {
         var sent = 0
@@ -284,22 +285,23 @@ object EventRepository {
         while (true) {
             currentCoroutineContext().ensureActive()
 
-            val effective = minOf(QUERY_BATCH_SIZE, clientLimit?.let { it - sent } ?: Int.MAX_VALUE)
-            if (effective <= 0) break
+            val remaining = clientLimit?.let { it - sent } ?: Int.MAX_VALUE
+            if (remaining <= 0) break
+            val sqlBatchSize = if (shouldEmit != null) QUERY_BATCH_SIZE else minOf(QUERY_BATCH_SIZE, remaining)
 
             val query = createQuery(
                 filter,
                 SelectMode.IDS_AND_CREATED_AT,
                 cursorCreatedAt,
                 cursorId,
-                effective,
+                sqlBatchSize,
                 excludePrivateKinds = excludePrivateKinds,
             )
             val page = database.eventDao().getIdsAndCreatedAt(SimpleSQLiteQuery(query.first, query.second.toTypedArray()))
             if (page.isEmpty()) break
 
-            sent += emitByIds(database, page.map { it.id }, awaitRoom, onBatch)
-            if (page.size < effective) break
+            sent += emitByIds(database, page.map { it.id }, awaitRoom, remaining, shouldEmit, onBatch)
+            if (page.size < sqlBatchSize || (clientLimit != null && sent >= clientLimit)) break
 
             cursorCreatedAt = page.last().createdAt
             cursorId = page.last().id
@@ -311,18 +313,21 @@ object EventRepository {
         database: AppDatabase,
         ids: List<String>,
         awaitRoom: suspend () -> Unit = {},
+        maxToEmit: Int = Int.MAX_VALUE,
+        shouldEmit: ((EventWithTags) -> Boolean)? = null,
         onBatch: suspend (List<EventWithTags>) -> Unit,
     ): Int {
         var emitted = 0
         val dao = database.eventDao()
         val maxSize = Settings.maxEventSize
         for (page in ids.chunked(QUERY_BATCH_SIZE)) {
+            if (emitted >= maxToEmit) break
             val lengths = HashMap<String, Int>(page.size * 2)
             dao.contentLengths(page).forEach { lengths[it.id] = it.length }
             val present = page.filter { id -> lengths[id]?.let { maxSize <= 0 || it <= maxSize } == true }
 
             var start = 0
-            while (start < present.size) {
+            while (start < present.size && emitted < maxToEmit) {
                 currentCoroutineContext().ensureActive()
 
                 val end = chunkEnd(start, present.size, BATCH_CONTENT_BUDGET_CHARS) { lengths[present[it]] ?: 0 }
@@ -331,14 +336,28 @@ object EventRepository {
                 historyChunkPermits.withPermit {
                     val byId = dao.getEventRowsByIds(chunk).associateBy { it.id }
                     emitWithTags(database, chunk.mapNotNull { byId[it] }) { batch ->
-                        onBatch(batch)
-                        emitted += batch.size
+                        emitted += emitFilteredBatch(batch, maxToEmit - emitted, shouldEmit, onBatch)
                     }
                 }
                 start = end
             }
         }
         return emitted
+    }
+
+    private suspend fun emitFilteredBatch(
+        batch: List<EventWithTags>,
+        room: Int,
+        shouldEmit: ((EventWithTags) -> Boolean)?,
+        onBatch: suspend (List<EventWithTags>) -> Unit,
+    ): Int {
+        if (room <= 0) return 0
+        val allowed = if (shouldEmit == null) batch else batch.filter(shouldEmit)
+        val bounded = if (allowed.size <= room) allowed else allowed.take(room)
+        if (bounded.isNotEmpty()) {
+            onBatch(bounded)
+        }
+        return bounded.size
     }
 
     internal suspend fun emitWithTags(
@@ -610,18 +629,27 @@ object EventRepository {
         val unauthenticated = subscription.connection.users.isEmpty()
         val applyPerEventGate = GroupManager.hasPrivateGroups() ||
             (!unauthenticated && AuthGate.filterCouldMatchPrivateEvents(filter))
+        val rowFilter: ((EventWithTags) -> Boolean)? = if (applyPerEventGate) {
+            { dbEvent -> AuthGate.canRead(dbEvent, subscription.connection) }
+        } else {
+            null
+        }
 
         val sent = if (filter.searchKeywords.isNotEmpty()) {
-            val query = createQuery(filter, SelectMode.IDS_AND_CREATED_AT, excludePrivateKinds = unauthenticated)
+            val searchFilter = if (applyPerEventGate) filter.copy(limit = null) else filter
+            val query = createQuery(searchFilter, SelectMode.IDS_AND_CREATED_AT, excludePrivateKinds = unauthenticated)
             val ids = subscription.appDatabase.eventDao()
                 .getIdsAndCreatedAt(SimpleSQLiteQuery(query.first, query.second.toTypedArray()))
                 .map { it.id }
-            emitByIds(subscription.appDatabase, ids, awaitRoom = subscription.connection::awaitQueueRoom) { batch ->
+            emitByIds(
+                subscription.appDatabase,
+                ids,
+                awaitRoom = subscription.connection::awaitQueueRoom,
+                maxToEmit = filter.limit ?: Int.MAX_VALUE,
+                shouldEmit = rowFilter,
+            ) { batch ->
                 stopIfClosed(subscription.connection)
                 for (dbEvent in batch) {
-                    if (applyPerEventGate && !AuthGate.canRead(dbEvent, subscription.connection)) {
-                        continue
-                    }
                     subscription.connection.send(dbEvent.toEventFrame(subscription.escapedId))
                 }
             }
@@ -632,12 +660,10 @@ object EventRepository {
                 filter.limit,
                 awaitRoom = subscription.connection::awaitQueueRoom,
                 excludePrivateKinds = unauthenticated,
+                shouldEmit = rowFilter,
             ) { batch ->
                 stopIfClosed(subscription.connection)
                 for (dbEvent in batch) {
-                    if (applyPerEventGate && !AuthGate.canRead(dbEvent, subscription.connection)) {
-                        continue
-                    }
                     subscription.connection.send(dbEvent.toEventFrame(subscription.escapedId))
                 }
             }

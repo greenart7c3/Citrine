@@ -9,7 +9,10 @@ import com.greenart7c3.citrine.database.EventEntity
 import com.greenart7c3.citrine.database.EventWithTags
 import com.greenart7c3.citrine.database.GroupMemberEntity
 import com.greenart7c3.citrine.database.TagEntity
+import com.greenart7c3.citrine.json.JacksonMapper
+import com.greenart7c3.citrine.server.AuthGate
 import com.greenart7c3.citrine.server.CustomWebSocketServer
+import com.greenart7c3.citrine.server.EventFilter
 import com.greenart7c3.citrine.server.EventSubscription
 import com.greenart7c3.citrine.server.EventVerifier
 import com.greenart7c3.citrine.server.Settings
@@ -26,6 +29,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -302,5 +306,48 @@ class Nip29SecurityTest {
         assertFalse(GroupManager.canRead(joinEvent, strangerConn))
         assertFalse(GroupManager.canRead(joinEvent, memberConn))
         assertTrue(GroupManager.canRead(joinEvent, adminConn))
+    }
+
+    @Test
+    fun hiddenGroupProbeHasNoClosedOracleAndLimitRefillsPastUnauthorizedRows() = runBlocking {
+        seedPrivateHiddenGroup("ghost")
+        val (strangerConn, session) = recordingConnection(scope)
+        try {
+            val dProbe = EventFilter(kinds = setOf(Nip29.KIND_GROUP_METADATA), tags = mapOf("d" to setOf("ghost")))
+            val hProbe = EventFilter(kinds = setOf(9), tags = mapOf("h" to setOf("ghost")))
+            assertNull(AuthGate.check(dProbe, strangerConn))
+            assertNull(AuthGate.check(hProbe, strangerConn))
+
+            val publicId = "10".repeat(32)
+            val privateId = "20".repeat(32)
+            db.eventDao().insertEvents(
+                listOf(
+                    EventEntity(publicId, memberPub, 100L, 9, "public msg", "0".repeat(128)),
+                    EventEntity(privateId, memberPub, 200L, 9, "private msg", "0".repeat(128)),
+                ),
+            )
+            db.eventDao().insertTags(
+                listOf(
+                    TagEntity(pkEvent = privateId, position = 0, col0Name = "h", col1Value = "ghost", col2Differentiator = null, col3Amount = null, col4Plus = emptyList(), kind = 9),
+                ),
+            )
+
+            EventSubscription.subscribe(
+                subscriptionId = "limit-refill",
+                filters = setOf(EventFilter(kinds = setOf(9), limit = 1)),
+                connection = strangerConn,
+                appDatabase = db,
+                objectMapper = JacksonMapper.mapper,
+                count = false,
+            )
+            val deadline = System.currentTimeMillis() + 3_000L
+            while (session.sentFrames.none { it.startsWith("[\"EOSE\"") } && System.currentTimeMillis() < deadline) {
+                delay(20)
+            }
+            assertTrue(session.sentFrames.any { it.contains(publicId) })
+            assertFalse(session.sentFrames.any { it.contains(privateId) })
+        } finally {
+            strangerConn.finalize()
+        }
     }
 }
