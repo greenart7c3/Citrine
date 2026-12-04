@@ -2,6 +2,7 @@ package com.greenart7c3.citrine.server
 
 import com.greenart7c3.citrine.database.EventWithTags
 import com.greenart7c3.citrine.server.nip29.GroupManager
+import com.greenart7c3.citrine.server.nip29.GroupState
 import com.greenart7c3.citrine.server.nip29.Nip29
 import com.greenart7c3.citrine.utils.KINDS_PRIVATE_EVENTS
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -65,25 +66,39 @@ object AuthGate {
 
     private fun nip29Check(filter: EventFilter, connection: Connection): Denial? {
         if (!GroupManager.hasGroups()) return null
+        val hGroups = filter.tags["h"].orEmpty().mapNotNull { GroupManager.get(it) }
+        val inviteDenial = if (filter.kinds.any { it in Nip29.INVITE_SECRET_KINDS } && hGroups.isNotEmpty()) {
+            inviteSecretDenial(hGroups, connection)
+        } else {
+            null
+        }
+        return inviteDenial ?: protectedGroupDenial(filter, hGroups, connection)
+    }
 
-        val contentGroups = filter.tags["h"].orEmpty().mapNotNull { GroupManager.get(it) }
-            .filter { it.isPrivate }
+    private fun protectedGroupDenial(filter: EventFilter, hGroups: List<GroupState>, connection: Connection): Denial? {
+        val contentGroups = hGroups.filter { it.isPrivate }
         val metadataGroups = if (filter.kinds.any { it in Nip29.METADATA_KINDS }) {
             filter.tags["d"].orEmpty().mapNotNull { GroupManager.get(it) }
                 .filter { it.isHidden }
         } else {
             emptyList()
         }
-
         val protectedGroups = contentGroups + metadataGroups
         if (protectedGroups.isEmpty()) return null
         if (connection.users.isEmpty()) return Denial.AUTH_REQUIRED
-
         val allowed = protectedGroups.all { group ->
             connection.users.any { user ->
                 GroupManager.isPrivileged(group, user) || (!group.isDeleted && group.isMember(user))
             }
         }
         return if (allowed) null else Denial.RESTRICTED
+    }
+
+    private fun inviteSecretDenial(groups: List<GroupState>, connection: Connection): Denial? {
+        if (connection.users.isEmpty()) return Denial.AUTH_REQUIRED
+        val allPrivileged = groups.all { group ->
+            connection.users.any { user -> GroupManager.isPrivileged(group, user) }
+        }
+        return if (allPrivileged) null else Denial.RESTRICTED
     }
 }

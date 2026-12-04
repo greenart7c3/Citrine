@@ -50,8 +50,8 @@ object GroupManager {
 
     fun hasGroups(): Boolean = !isLoaded || groups.isNotEmpty()
 
-    /** True when groups are still loading or at least one managed group restricts reads (private or hidden). */
-    fun hasPrivateGroups(): Boolean = !isLoaded || groups.values.any { it.isPrivate || it.isHidden }
+    /** True when groups are still loading or at least one managed group exists and requires per-event read checks. */
+    fun hasPrivateGroups(): Boolean = !isLoaded || groups.isNotEmpty()
 
     suspend fun load(db: AppDatabase) {
         val dao = db.groupDao()
@@ -140,12 +140,15 @@ object GroupManager {
 
     private fun canRead(kind: Int, groupId: String?, connection: Connection): Boolean {
         val group = get(groupId) ?: return true
-        if (group.isDeleted) {
-            return !(group.isPrivate || group.isHidden) ||
+        return when {
+            kind in Nip29.INVITE_SECRET_KINDS -> connection.users.any { user -> isPrivileged(group, user) }
+            group.isDeleted -> !(group.isPrivate || group.isHidden) ||
                 connection.users.any { user -> isPrivileged(group, user) }
+            else -> {
+                val membersOnly = if (kind in Nip29.METADATA_KINDS) group.isHidden else group.isPrivate
+                !membersOnly || connection.users.any { user -> isPrivileged(group, user) || group.isMember(user) }
+            }
         }
-        val membersOnly = if (kind in Nip29.METADATA_KINDS) group.isHidden else group.isPrivate
-        return !membersOnly || connection.users.any { user -> isPrivileged(group, user) || group.isMember(user) }
     }
 }
 

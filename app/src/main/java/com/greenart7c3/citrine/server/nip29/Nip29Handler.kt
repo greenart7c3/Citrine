@@ -90,7 +90,7 @@ object Nip29Handler {
         Nip29.KIND_UPDATE_PIN_LIST,
         -> moderate(event, group, server, db)
 
-        Nip29.KIND_JOIN_REQUEST -> joinRequest(event, group, server)
+        Nip29.KIND_JOIN_REQUEST -> joinRequest(event, group, server, db)
 
         Nip29.KIND_LEAVE_REQUEST -> leaveRequest(event, group, server)
 
@@ -176,17 +176,23 @@ object Nip29Handler {
         }
     }
 
-    private fun joinRequest(event: Event, group: GroupState, server: CustomWebSocketServer): Nip29Result {
+    private fun joinRequest(event: Event, group: GroupState, server: CustomWebSocketServer, db: AppDatabase): Nip29Result {
         if (group.isMember(event.pubKey)) {
             return Nip29Result.Reject("duplicate: already a member of group '${group.id}'")
         }
-        if (group.isClosed) {
+        val requiredCode = if (group.isClosed) {
             val code = event.tags.firstOrNull { it.size > 1 && it[0] == "code" }?.get(1)
             if (code == null || code !in group.invites) {
                 return Nip29Result.Reject("blocked: group '${group.id}' is closed, a valid invite code is required")
             }
+            code
+        } else {
+            null
         }
         return Nip29Result.Accept {
+            if (requiredCode != null && !GroupManager.consumeInvite(db, group.id, requiredCode)) {
+                return@Accept
+            }
             issueRelaySignedMembershipEvent(server, group.id, event.pubKey, add = true)
         }
     }

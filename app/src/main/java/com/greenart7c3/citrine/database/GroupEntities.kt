@@ -36,9 +36,11 @@ data class GroupMemberEntity(
     val roles: String = "",
 )
 
-@Entity
+@Entity(
+    primaryKeys = ["groupId", "code"],
+    indices = [Index(value = ["groupId"])],
+)
 data class GroupInviteEntity(
-    @PrimaryKey(autoGenerate = false)
     val code: String,
     val groupId: String,
     val createdAt: Long,

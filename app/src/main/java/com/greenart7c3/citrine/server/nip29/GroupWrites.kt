@@ -87,6 +87,14 @@ suspend fun GroupManager.addInvite(db: AppDatabase, groupId: String, code: Strin
     }
 }
 
+suspend fun GroupManager.consumeInvite(db: AppDatabase, groupId: String, code: String): Boolean = lockFor(groupId).withLock {
+    val group = groups[groupId] ?: return false
+    if (group.isDeleted || code !in group.invites) return false
+    db.groupDao().deleteInvite(groupId, code)
+    groups[groupId] = group.copy(invites = group.invites - code)
+    true
+}
+
 /**
  * Tombstones the group and purges its content: every stored event carrying the
  * group's `h` tag (except [keepEventId], the kind-9008 audit record) and the

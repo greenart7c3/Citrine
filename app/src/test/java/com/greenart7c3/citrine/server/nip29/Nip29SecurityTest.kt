@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.greenart7c3.citrine.database.AppDatabase
 import com.greenart7c3.citrine.database.EventEntity
 import com.greenart7c3.citrine.database.EventWithTags
+import com.greenart7c3.citrine.database.GroupMemberEntity
 import com.greenart7c3.citrine.database.TagEntity
 import com.greenart7c3.citrine.server.CustomWebSocketServer
 import com.greenart7c3.citrine.server.EventSubscription
@@ -267,5 +268,39 @@ class Nip29SecurityTest {
         } finally {
             conn.finalize()
         }
+    }
+
+    @Test
+    fun inviteCodesAreScopedPerGroupSingleUseAndAdminOnlyReadable() = runBlocking {
+        seedPrivateHiddenGroup("alpha")
+        seedPrivateHiddenGroup("beta")
+        listOf("alpha", "beta").forEach { id ->
+            db.groupDao().upsertGroup(GroupManager.get(id)!!.toEntity())
+            db.groupDao().upsertMember(GroupMemberEntity(id, adminPub, Nip29.ROLE_ADMIN))
+            db.groupDao().upsertMember(GroupMemberEntity(id, memberPub, ""))
+        }
+        GroupManager.addInvite(db, "alpha", "shared-code", 100L)
+        GroupManager.addInvite(db, "beta", "shared-code", 101L)
+
+        GroupManager.load(db)
+        assertTrue("shared-code" in GroupManager.get("alpha")!!.invites)
+        assertTrue("shared-code" in GroupManager.get("beta")!!.invites)
+
+        assertTrue(GroupManager.consumeInvite(db, "alpha", "shared-code"))
+        assertFalse(GroupManager.consumeInvite(db, "alpha", "shared-code"))
+        assertTrue("shared-code" in GroupManager.get("beta")!!.invites)
+
+        val inviteEvent = Event("e".repeat(64), adminPub, 500L, Nip29.KIND_CREATE_INVITE, arrayOf(arrayOf("h", "beta"), arrayOf("code", "shared-code")), "", "0".repeat(128))
+        val joinEvent = Event("f".repeat(64), strangerPub, 501L, Nip29.KIND_JOIN_REQUEST, arrayOf(arrayOf("h", "beta"), arrayOf("code", "shared-code")), "", "0".repeat(128))
+        val (strangerConn, _) = recordingConnection(scope, users = mutableSetOf(strangerPub))
+        val (memberConn, _) = recordingConnection(scope, users = mutableSetOf(memberPub))
+        val (adminConn, _) = recordingConnection(scope, users = mutableSetOf(adminPub))
+
+        assertFalse(GroupManager.canRead(inviteEvent, strangerConn))
+        assertFalse(GroupManager.canRead(inviteEvent, memberConn))
+        assertTrue(GroupManager.canRead(inviteEvent, adminConn))
+        assertFalse(GroupManager.canRead(joinEvent, strangerConn))
+        assertFalse(GroupManager.canRead(joinEvent, memberConn))
+        assertTrue(GroupManager.canRead(joinEvent, adminConn))
     }
 }

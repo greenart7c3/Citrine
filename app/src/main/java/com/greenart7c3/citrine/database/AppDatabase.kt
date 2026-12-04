@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 @Database(
     entities = [EventEntity::class, TagEntity::class, EventFTS::class, GroupEntity::class, GroupMemberEntity::class, GroupInviteEntity::class],
-    version = 13,
+    version = 14,
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -31,7 +31,7 @@ abstract class AppDatabase : RoomDatabase() {
         private val _isDatabaseUpgrading = MutableStateFlow(false)
         val isDatabaseUpgrading: StateFlow<Boolean> = _isDatabaseUpgrading
 
-        private const val TARGET_VERSION = 13
+        private const val TARGET_VERSION = 14
 
         private fun checkNeedsMigration(context: Context): Boolean {
             val dbFile = context.getDatabasePath("citrine_database")
@@ -76,6 +76,7 @@ abstract class AppDatabase : RoomDatabase() {
                 .addMigrations(MIGRATION_10_11)
                 .addMigrations(MIGRATION_11_12)
                 .addMigrations(MIGRATION_12_13)
+                .addMigrations(MIGRATION_13_14)
                 .addCallback(object : Callback() {
                     override fun onOpen(db: SupportSQLiteDatabase) {
                         super.onOpen(db)
@@ -95,7 +96,7 @@ abstract class AppDatabase : RoomDatabase() {
 
 @Database(
     entities = [EventEntity::class, TagEntity::class],
-    version = 13,
+    version = 14,
 )
 @TypeConverters(Converters::class)
 abstract class HistoryDatabase : RoomDatabase() {
@@ -124,6 +125,7 @@ abstract class HistoryDatabase : RoomDatabase() {
                 .addMigrations(MIGRATION_10_11)
                 .addMigrations(MIGRATION_11_12)
                 .addMigrations(MIGRATION_12_13)
+                .addMigrations(MIGRATION_13_14)
                 .addCallback(object : Callback() {
                     override fun onOpen(db: SupportSQLiteDatabase) {
                         super.onOpen(db)
@@ -263,5 +265,22 @@ val MIGRATION_11_12 = object : Migration(11, 12) {
             """.trimIndent(),
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS `idx_event_expires_at` ON `EventEntity` (`expiresAt`)")
+    }
+}
+
+val MIGRATION_13_14 = object : Migration(13, 14) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `GroupInviteEntity_new` (" +
+                "`code` TEXT NOT NULL, `groupId` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`groupId`, `code`))",
+        )
+        db.execSQL(
+            "INSERT OR IGNORE INTO `GroupInviteEntity_new` (`code`, `groupId`, `createdAt`) " +
+                "SELECT `code`, `groupId`, `createdAt` FROM `GroupInviteEntity`",
+        )
+        db.execSQL("DROP TABLE IF EXISTS `GroupInviteEntity`")
+        db.execSQL("ALTER TABLE `GroupInviteEntity_new` RENAME TO `GroupInviteEntity`")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_GroupInviteEntity_groupId` ON `GroupInviteEntity` (`groupId`)")
     }
 }

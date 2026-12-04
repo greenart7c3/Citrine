@@ -27,6 +27,11 @@ object Nip29 {
         KIND_GROUP_ROLES,
     )
 
+    val INVITE_SECRET_KINDS = setOf(
+        KIND_CREATE_INVITE,
+        KIND_JOIN_REQUEST,
+    )
+
     val STATE_MUTATING_MODERATION_KINDS = setOf(
         KIND_PUT_USER,
         KIND_REMOVE_USER,
