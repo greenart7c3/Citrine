@@ -17,6 +17,9 @@ interface GroupDao {
     @Query("SELECT * FROM GroupInviteEntity")
     suspend fun getAllInvites(): List<GroupInviteEntity>
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertGroupIfAbsent(group: GroupEntity): Long
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertGroup(group: GroupEntity)
 

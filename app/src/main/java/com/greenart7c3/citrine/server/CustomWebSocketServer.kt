@@ -89,7 +89,8 @@ class CustomWebSocketServer(
         if (serverSocket == null) return
         serverSocket.close()
 
-        appScope.launch(Dispatchers.IO) {
+        GroupManager.markLoading()
+        runBlocking(Dispatchers.IO) {
             try {
                 GroupManager.load(appDatabase)
             } catch (e: Exception) {
@@ -191,20 +192,20 @@ class CustomWebSocketServer(
 
         eventStore.store(event, connection)
 
+        nip29PostSave?.let { callback ->
+            try {
+                callback()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.e(Citrine.TAG, "NIP-29 post-save action failed for ${event.id}", e)
+                connection?.trySend(CommandResult(event.id, false, "error: group state update failed").toJson())
+                return false
+            }
+        }
+
         val okFollowsSubscriptionFanout = event.isEphemeral()
         if (!okFollowsSubscriptionFanout) {
             connection?.send(CommandResult.ok(event).toJson())
-        }
-
-        nip29PostSave?.let { callback ->
-            appScope.launch(Dispatchers.IO) {
-                try {
-                    callback()
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    Log.e(Citrine.TAG, "NIP-29 post-save action failed for ${event.id}", e)
-                }
-            }
         }
         return true
     }

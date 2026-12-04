@@ -34,6 +34,13 @@ object GroupManager {
     internal val groups = ConcurrentHashMap<String, GroupState>()
     internal val locks = ConcurrentHashMap<String, Mutex>()
 
+    @Volatile
+    internal var isLoaded: Boolean = true
+
+    fun markLoading() {
+        isLoaded = false
+    }
+
     /**
      * The relay identity: the owner's key when configured (signed via the Amber
      * external signer), otherwise the relay's generated fallback key.
@@ -41,10 +48,10 @@ object GroupManager {
     val relayPubKey: String
         get() = RelayIdentity.pubKeyHex()
 
-    fun hasGroups(): Boolean = groups.isNotEmpty()
+    fun hasGroups(): Boolean = !isLoaded || groups.isNotEmpty()
 
-    /** True when at least one live managed group restricts reads (private or hidden). */
-    fun hasPrivateGroups(): Boolean = groups.values.any { !it.isDeleted && (it.isPrivate || it.isHidden) }
+    /** True when groups are still loading or at least one managed group restricts reads (private or hidden). */
+    fun hasPrivateGroups(): Boolean = !isLoaded || groups.values.any { it.isPrivate || it.isHidden }
 
     suspend fun load(db: AppDatabase) {
         val dao = db.groupDao()
@@ -69,14 +76,16 @@ object GroupManager {
                 updatedAt = entity.updatedAt,
             )
         }
-        groups.clear()
         groups.putAll(loaded)
+        groups.keys.retainAll(loaded.keys)
+        isLoaded = true
         Log.d(Citrine.TAG, "Loaded ${groups.size} NIP-29 groups (relay pubkey $relayPubKey)")
     }
 
     fun clear() {
         groups.clear()
         locks.clear()
+        isLoaded = true
     }
 
     fun get(groupId: String?): GroupState? = groupId?.let { groups[it] }
@@ -100,9 +109,11 @@ object GroupManager {
      * that have not NIP-42-authenticated as a member. Internal callers pass
      * `connection = null` and are always allowed.
      */
-    fun canRead(event: Event, connection: Connection?): Boolean {
-        if (groups.isEmpty() || connection == null) return true
-        return groupIdsOf(event).all { groupId -> canRead(event.kind, groupId, connection) }
+    fun canRead(event: Event, connection: Connection?): Boolean = when {
+        connection == null -> true
+        !isLoaded -> event.kind !in Nip29.METADATA_KINDS && groupIdsOf(event).isEmpty()
+        groups.isEmpty() -> true
+        else -> groupIdsOf(event).all { groupId -> canRead(event.kind, groupId, connection) }
     }
 
     /**
@@ -111,21 +122,30 @@ object GroupManager {
      * quartz [Event].
      */
     fun canRead(dbEvent: EventWithTags, connection: Connection?): Boolean {
-        if (groups.isEmpty() || connection == null) return true
         val tagName = if (dbEvent.event.kind in Nip29.METADATA_KINDS) "d" else "h"
-        return dbEvent.tags
-            .asSequence()
-            .filter { it.col0Name == tagName }
-            .mapNotNull { it.col1Value }
-            .all { groupId -> canRead(dbEvent.event.kind, groupId, connection) }
+        return when {
+            connection == null -> true
+            !isLoaded ->
+                dbEvent.event.kind !in Nip29.METADATA_KINDS &&
+                    dbEvent.tags.none { it.col0Name == tagName }
+            groups.isEmpty() -> true
+            else ->
+                dbEvent.tags
+                    .asSequence()
+                    .filter { it.col0Name == tagName }
+                    .mapNotNull { it.col1Value }
+                    .all { groupId -> canRead(dbEvent.event.kind, groupId, connection) }
+        }
     }
 
     private fun canRead(kind: Int, groupId: String?, connection: Connection): Boolean {
         val group = get(groupId) ?: return true
-        if (group.isDeleted) return true
+        if (group.isDeleted) {
+            return !(group.isPrivate || group.isHidden) ||
+                connection.users.any { user -> isPrivileged(group, user) }
+        }
         val membersOnly = if (kind in Nip29.METADATA_KINDS) group.isHidden else group.isPrivate
-        if (!membersOnly) return true
-        return connection.users.any { user -> isPrivileged(group, user) || group.isMember(user) }
+        return !membersOnly || connection.users.any { user -> isPrivileged(group, user) || group.isMember(user) }
     }
 }
 

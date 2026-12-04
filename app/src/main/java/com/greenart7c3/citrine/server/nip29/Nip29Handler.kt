@@ -31,6 +31,7 @@ object Nip29Handler {
         val groupIds = GroupManager.groupIdsOf(event)
         return when {
             groupIds.isEmpty() -> Nip29Result.NotApplicable
+            !GroupManager.isLoaded -> Nip29Result.Reject("error: groups are still loading")
             groupIds.size > 1 -> multiGroupRefusal(event.kind, groupIds)
             else -> singleGroupProcess(event, groupIds.single(), server, db)
         }
@@ -57,10 +58,12 @@ object Nip29Handler {
     }
 
     private fun metadataEvent(event: Event): Nip29Result {
+        if (!GroupManager.isLoaded) return Nip29Result.Reject("error: groups are still loading")
         val groupIds = GroupManager.groupIdsOf(event)
-        val managedTargets = groupIds.filter { GroupManager.get(it) != null }
+        val managedTargets = groupIds.mapNotNull { GroupManager.get(it) }
         return when {
             managedTargets.isEmpty() -> Nip29Result.NotApplicable
+            managedTargets.any { it.isDeleted } -> Nip29Result.Reject("blocked: group has been deleted")
             groupIds.size > 1 -> Nip29Result.Reject("invalid: group metadata event cannot target multiple groups")
             event.pubKey == GroupManager.relayPubKey -> Nip29Result.NotApplicable
             else -> Nip29Result.Reject("blocked: group metadata events can only be published by this relay")

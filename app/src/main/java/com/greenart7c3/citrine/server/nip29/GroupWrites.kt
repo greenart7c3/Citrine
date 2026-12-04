@@ -34,7 +34,7 @@ suspend fun GroupManager.createGroup(db: AppDatabase, groupId: String, event: Ev
     )
         .applyMetadataTags(event.tags)
         .copy(members = mapOf(event.pubKey to setOf(Nip29.ROLE_ADMIN)))
-    db.groupDao().upsertGroup(state.toEntity())
+    if (db.groupDao().insertGroupIfAbsent(state.toEntity()) == -1L) return null
     db.groupDao().upsertMember(GroupMemberEntity(groupId, event.pubKey, Nip29.ROLE_ADMIN))
     groups[groupId] = state
     state
@@ -97,23 +97,22 @@ suspend fun GroupManager.deleteGroup(db: AppDatabase, groupId: String, keepEvent
         val group = groups[groupId] ?: return
         db.groupDao().tombstoneGroup(group.toEntity())
         groups[groupId] = group.copy(isDeleted = true, members = emptyMap(), invites = emptySet())
-    }
 
-    val groupEventIds = db.eventDao().getEventIdsByGroupId(groupId).filter { it != keepEventId }
-    if (groupEventIds.isNotEmpty()) {
-        groupEventIds.chunked(500).forEach { db.eventDao().delete(it) }
-    }
+        val groupEventIds = db.eventDao().getEventIdsByGroupId(groupId).filter { it != keepEventId }
+        if (groupEventIds.isNotEmpty()) {
+            groupEventIds.chunked(500).forEach { db.eventDao().delete(it) }
+        }
 
-    val metadataIds = EventRepository.query(
-        db,
-        EventFilter(
-            authors = setOf(relayPubKey),
-            kinds = Nip29.METADATA_KINDS,
-            tags = mapOf("d" to setOf(groupId)),
-        ),
-    ).map { it.event.id }
-    if (metadataIds.isNotEmpty()) {
-        db.eventDao().delete(metadataIds)
+        val metadataIds = EventRepository.query(
+            db,
+            EventFilter(
+                kinds = Nip29.METADATA_KINDS,
+                tags = mapOf("d" to setOf(groupId)),
+            ),
+        ).map { it.event.id }
+        if (metadataIds.isNotEmpty()) {
+            metadataIds.chunked(500).forEach { db.eventDao().delete(it) }
+        }
     }
 }
 
@@ -141,22 +140,27 @@ private suspend fun GroupManager.regenerateMetadataEvents(server: CustomWebSocke
     val signer = RelayIdentity.signer()
     val createdAt = nextStrictlyIncreasingMetadataCreatedAt()
 
-    listOf(
+    val signedEvents = listOf(
         Nip29.KIND_GROUP_METADATA to metadataTags(group),
         Nip29.KIND_GROUP_ADMINS to adminsTags(group),
         Nip29.KIND_GROUP_MEMBERS to membersTags(group),
         Nip29.KIND_GROUP_ROLES to rolesTags(group),
-    ).forEach { (kind, tags) ->
-        val signed: Event = signer.sign(
+    ).map { (kind, tags) ->
+        signer.sign<Event>(
             createdAt = createdAt,
             kind = kind,
             tags = tags.toTypedArray(),
             content = "",
         )
-        server.innerProcessEvent(signed, connection = null, shouldVerify = false)
     }
 
-    deleteMetadataSignedByPreviousRelayIdentity(group)
+    lockFor(groupId).withLock {
+        if (groups[groupId]?.isDeleted != false) return
+        signedEvents.forEach { signed ->
+            server.innerProcessEvent(signed, connection = null, shouldVerify = false)
+        }
+        deleteMetadataSignedByPreviousRelayIdentity(group)
+    }
 }
 
 private suspend fun GroupManager.deleteMetadataSignedByPreviousRelayIdentity(group: GroupState) {

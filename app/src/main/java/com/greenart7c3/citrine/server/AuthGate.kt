@@ -67,10 +67,10 @@ object AuthGate {
         if (!GroupManager.hasGroups()) return null
 
         val contentGroups = filter.tags["h"].orEmpty().mapNotNull { GroupManager.get(it) }
-            .filter { it.isPrivate && !it.isDeleted }
+            .filter { it.isPrivate }
         val metadataGroups = if (filter.kinds.any { it in Nip29.METADATA_KINDS }) {
             filter.tags["d"].orEmpty().mapNotNull { GroupManager.get(it) }
-                .filter { it.isHidden && !it.isDeleted }
+                .filter { it.isHidden }
         } else {
             emptyList()
         }
@@ -80,7 +80,9 @@ object AuthGate {
         if (connection.users.isEmpty()) return Denial.AUTH_REQUIRED
 
         val allowed = protectedGroups.all { group ->
-            connection.users.any { user -> GroupManager.isPrivileged(group, user) || group.isMember(user) }
+            connection.users.any { user ->
+                GroupManager.isPrivileged(group, user) || (!group.isDeleted && group.isMember(user))
+            }
         }
         return if (allowed) null else Denial.RESTRICTED
     }

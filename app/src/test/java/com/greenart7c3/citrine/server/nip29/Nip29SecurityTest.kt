@@ -9,6 +9,7 @@ import com.greenart7c3.citrine.database.EventEntity
 import com.greenart7c3.citrine.database.EventWithTags
 import com.greenart7c3.citrine.database.TagEntity
 import com.greenart7c3.citrine.server.CustomWebSocketServer
+import com.greenart7c3.citrine.server.EventSubscription
 import com.greenart7c3.citrine.server.EventVerifier
 import com.greenart7c3.citrine.server.Settings
 import com.greenart7c3.citrine.server.recordingConnection
@@ -19,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -60,6 +62,8 @@ class Nip29SecurityTest {
         scope = CoroutineScope(Dispatchers.IO + SupervisorJob() + handler)
         GroupManager.install(context, scope)
         GroupManager.clear()
+        EventSubscription.install(scope, handler) {}
+        EventSubscription.closeAll()
         server = CustomWebSocketServer("127.0.0.1", 4869, db, context, scope) {}
     }
 
@@ -214,5 +218,54 @@ class Nip29SecurityTest {
             sig = "0".repeat(128),
         )
         assertTrue(Nip29Handler.process(replayPut, server, db) is Nip29Result.Reject)
+    }
+
+    @Test
+    fun unloadedGroupStateFailsClosedAndTombstonedPrivateGroupStaysPrivate() = runBlocking {
+        seedPrivateHiddenGroup("tomb")
+        GroupManager.markLoading()
+        val (strangerConn, _) = recordingConnection(scope, users = mutableSetOf(strangerPub))
+        val (ownerConn, _) = recordingConnection(scope, users = mutableSetOf(relayPub))
+        val msg = Event("a".repeat(64), memberPub, 300L, 9, arrayOf(arrayOf("h", "tomb")), "secret", "0".repeat(128))
+
+        assertFalse(GroupManager.canRead(msg, strangerConn))
+        assertTrue(Nip29Handler.process(msg, server, db) is Nip29Result.Reject)
+
+        GroupManager.isLoaded = true
+        GroupManager.deleteGroup(db, "tomb", keepEventId = "b".repeat(64))
+
+        assertTrue(GroupManager.hasPrivateGroups())
+        assertFalse(GroupManager.canRead(msg, strangerConn))
+        assertTrue(GroupManager.canRead(msg, ownerConn))
+
+        val staleMetadata = Event("c".repeat(64), relayPub, 301L, Nip29.KIND_GROUP_METADATA, arrayOf(arrayOf("d", "tomb")), "", "0".repeat(128))
+        assertTrue(Nip29Handler.process(staleMetadata, server, db) is Nip29Result.Reject)
+    }
+
+    @Test
+    fun createGroupCompletesBeforeOkAckIsSent() = runBlocking {
+        val (conn, session) = recordingConnection(scope, users = mutableSetOf(adminPub))
+        try {
+            val createEvent = Event(
+                id = "d".repeat(64),
+                pubKey = adminPub,
+                createdAt = 400L,
+                kind = Nip29.KIND_CREATE_GROUP,
+                tags = arrayOf(arrayOf("h", "syncgroup"), arrayOf("private")),
+                content = "",
+                sig = "0".repeat(128),
+            )
+            server.innerProcessEvent(createEvent, conn, shouldVerify = false)
+
+            assertTrue(GroupManager.get("syncgroup")?.isPrivate == true)
+            assertTrue(GroupManager.get("syncgroup")?.isAdmin(adminPub) == true)
+            val deadline = System.currentTimeMillis() + 3_000L
+            while (session.sentFrames.isEmpty() && System.currentTimeMillis() < deadline) {
+                delay(20)
+            }
+            assertTrue(session.sentFrames.any { it.contains("\"OK\"") && it.contains(createEvent.id) && it.contains("true") })
+        } finally {
+            conn.finalize()
+        }
     }
 }
