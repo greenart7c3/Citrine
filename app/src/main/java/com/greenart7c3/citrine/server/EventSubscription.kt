@@ -133,6 +133,15 @@ object EventSubscription {
     ) {
         if (!count) {
             close(connection, subscriptionId)
+            val denial = filters.firstNotNullOfOrNull { AuthGate.check(it, connection) }
+            if (denial != null) {
+                val reply = when (denial) {
+                    AuthGate.Denial.AUTH_REQUIRED -> ClosedResult.required(subscriptionId)
+                    AuthGate.Denial.RESTRICTED -> ClosedResult.restricted(subscriptionId)
+                }
+                connection.send(reply.toJson())
+                return
+            }
         }
         val manager = SubscriptionManager(
             Subscription(

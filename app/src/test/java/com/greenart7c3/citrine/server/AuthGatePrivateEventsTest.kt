@@ -212,6 +212,33 @@ class AuthGatePrivateEventsTest {
         }
     }
 
+    @Test
+    fun deniedSubscriptionIsRemovedAndNeverReceivesLiveFanout() = runBlocking {
+        val (conn, rec) = recordingConnection(scope)
+        try {
+            EventSubscription.subscribe(
+                subscriptionId = "denied-dm",
+                filters = setOf(EventFilter(kinds = setOf(4), tags = mapOf("p" to setOf(victimPub)))),
+                connection = conn,
+                appDatabase = db,
+                objectMapper = JacksonMapper.mapper,
+                count = false,
+            )
+            waitUntil { rec.sentFrames.any { it.startsWith("[\"CLOSED\"") } }
+            assertTrue(rec.sentFrames.any { it.contains("auth-required") })
+            assertEquals(0, EventSubscription.count())
+            assertFalse(EventSubscription.containsConnection(conn))
+
+            rec.sentFrames.clear()
+            val liveDm = insertEvent("dm-after-deny", peerPub, kind = 4, content = "secret", pTag = victimPub)
+            EventSubscription.executeAll(liveDm, null)
+            delay(150)
+            assertFalse(rec.sentFrames.any { it.contains("\"dm-after-deny\"") })
+        } finally {
+            conn.finalize()
+        }
+    }
+
     private suspend fun waitUntil(timeoutMs: Long = 3_000L, predicate: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (!predicate() && System.currentTimeMillis() < deadline) {

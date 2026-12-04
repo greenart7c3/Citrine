@@ -115,11 +115,13 @@ class SubscriptionManager(
         AuthGate.Denial.AUTH_REQUIRED -> {
             Log.d(Citrine.TAG, "cancelling subscription auth-required: ${subscription.id}")
             subscription.connection.send(ClosedResult.required(subscription.id).toJson())
+            EventSubscription.close(subscription.connection, subscription.id)
             true
         }
         AuthGate.Denial.RESTRICTED -> {
             Log.d(Citrine.TAG, "cancelling subscription restricted: ${subscription.id} filter: $filter authed users: ${subscription.connection.users}")
             subscription.connection.send(ClosedResult.restricted(subscription.id).toJson())
+            EventSubscription.close(subscription.connection, subscription.id)
             true
         }
         null -> false
