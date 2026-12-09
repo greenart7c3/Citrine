@@ -1,10 +1,21 @@
 package com.greenart7c3.citrine.service
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import okhttp3.Call
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -130,5 +141,44 @@ class NsiteBlobDownloaderTest {
             listOf("https://b.example", "https://c.example", "https://a.example"),
             NsiteBlobDownloader.orderedServers(servers, counts),
         )
+    }
+
+    @Test
+    fun executeCancellableInterruptsBlockedCallImmediatelyOnCancel() {
+        runBlocking {
+            val enteredExecute = CountDownLatch(1)
+            val cancelledLatch = CountDownLatch(1)
+            val cancelled = AtomicBoolean(false)
+            val delegate = OkHttpClient().newCall(Request.Builder().url("https://example.com/blob").build())
+            val blockingCall = object : Call by delegate {
+                override fun execute(): Response {
+                    enteredExecute.countDown()
+                    cancelledLatch.await(5, TimeUnit.SECONDS)
+                    throw IOException("Canceled")
+                }
+
+                override fun cancel() {
+                    cancelled.set(true)
+                    cancelledLatch.countDown()
+                }
+            }
+
+            var capturedError: Throwable? = null
+            val job = launch(Dispatchers.IO) {
+                capturedError = NsiteBlobDownloader.executeCancellable(blockingCall) { true }.exceptionOrNull()
+            }
+            assertTrue(enteredExecute.await(2, TimeUnit.SECONDS))
+            val cancelStart = System.currentTimeMillis()
+            job.cancel()
+            job.join()
+            val cancelElapsed = System.currentTimeMillis() - cancelStart
+
+            assertTrue("Expected OkHttp call.cancel() to be invoked", cancelled.get())
+            assertTrue("Expected fast cancellation, took ${cancelElapsed}ms", cancelElapsed < 1_000L)
+            assertTrue(
+                "Expected CancellationException or null if cancelled before assignment, got $capturedError",
+                capturedError == null || capturedError is CancellationException,
+            )
+        }
     }
 }

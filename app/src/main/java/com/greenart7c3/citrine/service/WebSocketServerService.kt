@@ -267,7 +267,7 @@ class WebSocketServerService : Service() {
     private fun scheduleNsiteUpdateCheck() {
         citrine.applicationScope.launch {
             try {
-                val updates = NsiteManager.checkForUpdates()
+                val updates = NsiteManager.checkForUpdates().updates
                 updates.forEach { update ->
                     if (update.nsite.autoUpdate) {
                         NsiteManager.applyUpdate(update)

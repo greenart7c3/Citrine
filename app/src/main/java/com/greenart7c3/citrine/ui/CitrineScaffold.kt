@@ -158,6 +158,7 @@ private fun CitrineNavHost(
 
         settingsDestinations(
             navController = navController,
+            padding = padding,
             subScreenModifier = subScreenModifier,
             storageHelper = storageHelper,
             restartRelay = restartRelay,
@@ -236,6 +237,7 @@ private fun NavGraphBuilder.mainDestinations(
 
 private fun NavGraphBuilder.settingsDestinations(
     navController: NavHostController,
+    padding: PaddingValues,
     subScreenModifier: Modifier,
     storageHelper: StoragePickerHelper,
     restartRelay: () -> Unit,
@@ -279,7 +281,12 @@ private fun NavGraphBuilder.settingsDestinations(
         Nip86SettingsScreen(modifier = subScreenModifier, onApplyChanges = restartRelay)
     }
     composable(Route.BrowseNsites.route) {
-        BrowseNsitesScreen(modifier = subScreenModifier)
+        BrowseNsitesScreen(
+            onNsiteRelays = { navController.navigate(Route.NsiteRelaysSettings.route) },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        )
     }
     composable(Route.NsiteRelaysSettings.route) {
         NsiteRelaysSettingsScreen(modifier = subScreenModifier)

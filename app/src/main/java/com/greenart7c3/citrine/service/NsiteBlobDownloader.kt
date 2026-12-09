@@ -9,19 +9,25 @@ import java.io.OutputStream
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import okhttp3.Call
 import okhttp3.Request
+import okhttp3.Response
 
 internal object NsiteBlobDownloader {
     private const val TAG = "NsiteManager"
@@ -165,22 +171,42 @@ internal object NsiteBlobDownloader {
             .build()
         val request = Request.Builder().url("$server/$sha256").get().build()
         val call = client.newCall(request)
-        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
-            if (cause is CancellationException) call.cancel()
-        }
-        return try {
-            call.execute().use { response ->
-                verifyAndWriteResponse(response, server, sha256, outFile)
-            }
-        } catch (e: CancellationException) {
+        return executeCancellable(call) { response ->
+            verifyAndWriteResponse(response, server, sha256, outFile)
+        }.getOrElse { error ->
             outFile.delete()
-            throw e
-        } catch (e: Exception) {
-            outFile.delete()
-            Log.w(TAG, "blob download failed from $server: ${e.message}")
+            if (error is CancellationException) throw error
+            Log.w(TAG, "blob download failed from $server: ${error.message}")
             false
+        }
+    }
+
+    internal suspend fun <T> executeCancellable(
+        call: Call,
+        onResponse: (Response) -> T,
+    ): Result<T> = coroutineScope {
+        val finished = AtomicBoolean(false)
+        val cancelWatcher = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                if (!finished.get()) call.cancel()
+            }
+        }
+        try {
+            val value = call.execute().use { response -> onResponse(response) }
+            Result.success(value)
+        } catch (e: CancellationException) {
+            Result.failure(e)
+        } catch (e: Exception) {
+            if (!currentCoroutineContext().isActive) {
+                Result.failure(CancellationException("Blob download cancelled", e))
+            } else {
+                Result.failure(e)
+            }
         } finally {
-            cancelHandle?.dispose()
+            finished.set(true)
+            cancelWatcher.cancel()
         }
     }
 

@@ -15,18 +15,34 @@ import com.greenart7c3.citrine.service.LocalPreferences
 import com.greenart7c3.citrine.service.NsiteManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+
+sealed interface NsiteActionFeedback {
+    data object AllUpToDate : NsiteActionFeedback
+    data object CheckFailed : NsiteActionFeedback
+    data class UpdatesFound(val count: Int) : NsiteActionFeedback
+    data class Updated(val displayName: String) : NsiteActionFeedback
+    data class UpdateFailed(val displayName: String, val reason: String) : NsiteActionFeedback
+}
 
 class WebClientsSettingsViewModel(private val appContext: Context) : ViewModel() {
     var isLoading by mutableStateOf(false)
         private set
+    var isCheckingUpdates by mutableStateOf(false)
+        private set
     var webPath by mutableStateOf(TextFieldValue(""))
     var webClients by mutableStateOf<Map<String, String>>(Settings.webClients.toMap())
         private set
-    var nsites by mutableStateOf(Settings.nsites.toList())
-        private set
     var updatesAvailable by mutableStateOf<Set<String>>(emptySet())
         private set
+    var updatingAddresses by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    private val _feedback = MutableSharedFlow<NsiteActionFeedback>(extraBufferCapacity = 4)
+    val feedback: SharedFlow<NsiteActionFeedback> = _feedback.asSharedFlow()
 
     /** Serves the picked folder at the typed path and clears the path field. */
     fun addWebClient(folderUri: String) {
@@ -41,33 +57,60 @@ class WebClientsSettingsViewModel(private val appContext: Context) : ViewModel()
 
     /** Re-reads the installed nsites from [Settings], which other screens change. */
     fun reloadNsites() {
-        nsites = Settings.nsites.toList()
+        NsiteManager.refreshInstalled()
     }
 
     fun checkForUpdates() {
+        if (isCheckingUpdates) return
         viewModelScope.launch(Dispatchers.IO) {
-            val updates = NsiteManager.checkForUpdates()
-            updatesAvailable = updates.map { it.nsite.address }.toSet()
-            nsites = Settings.nsites.toList()
+            isCheckingUpdates = true
+            try {
+                val result = NsiteManager.checkForUpdates()
+                val foundAddresses = result.updates.mapTo(HashSet()) { it.nsite.address }
+                updatesAvailable = (updatesAvailable - result.checkedAddresses) + foundAddresses
+                val event = when {
+                    result.updates.isNotEmpty() -> NsiteActionFeedback.UpdatesFound(result.updates.size)
+                    result.failedCount > 0 -> NsiteActionFeedback.CheckFailed
+                    else -> NsiteActionFeedback.AllUpToDate
+                }
+                _feedback.tryEmit(event)
+            } finally {
+                isCheckingUpdates = false
+            }
         }
     }
 
     fun setAutoUpdate(address: String, enabled: Boolean) {
         NsiteManager.setAutoUpdate(address, enabled)
-        nsites = Settings.nsites.toList()
     }
 
     fun applyUpdate(address: String) {
+        if (address in updatingAddresses) return
+        val displayName = NsiteManager.installedNsites.value.firstOrNull { it.address == address }?.displayName ?: address
         viewModelScope.launch(Dispatchers.IO) {
-            NsiteManager.applyUpdateByAddress(address)
-            updatesAvailable = updatesAvailable - address
-            nsites = Settings.nsites.toList()
+            updatingAddresses = updatingAddresses + address
+            try {
+                val result = NsiteManager.applyUpdateByAddress(address)
+                if (result.isSuccess) {
+                    updatesAvailable = updatesAvailable - address
+                    _feedback.tryEmit(NsiteActionFeedback.Updated(displayName))
+                } else {
+                    _feedback.tryEmit(
+                        NsiteActionFeedback.UpdateFailed(
+                            displayName = displayName,
+                            reason = result.exceptionOrNull()?.message.orEmpty(),
+                        ),
+                    )
+                }
+            } finally {
+                updatingAddresses = updatingAddresses - address
+            }
         }
     }
 
     fun deleteNsite(address: String) {
         NsiteManager.delete(address)
-        nsites = Settings.nsites.toList()
+        updatesAvailable = updatesAvailable - address
     }
 
     /** Writes the edited web clients to [Settings] and persists them. */

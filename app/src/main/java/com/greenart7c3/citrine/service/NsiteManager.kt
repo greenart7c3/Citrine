@@ -8,13 +8,6 @@ import com.greenart7c3.citrine.server.NsiteInfo
 import com.greenart7c3.citrine.server.Settings
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
-import com.vitorpamplona.quartz.nip01Core.relay.client.listeners.RelayConnectionListener
-import com.vitorpamplona.quartz.nip01Core.relay.client.single.IRelayClient
-import com.vitorpamplona.quartz.nip01Core.relay.client.single.newSubId
-import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.EoseMessage
-import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.EventMessage
-import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.Message
-import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.utils.TimeUtils
@@ -24,9 +17,13 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -34,8 +31,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Discovers, downloads, and updates nsites (NIP-5A static websites).
@@ -57,16 +55,13 @@ object NsiteManager {
         this.relayClient = relayClient
         this.appScope = scope
     }
+
     private const val TAG = "NsiteManager"
 
     const val KIND_ROOT_SITE = 15128
     const val KIND_NAMED_SITE = 35128
     private const val KIND_SERVER_LIST = 10063
-    private val NSITE_KINDS = listOf(KIND_ROOT_SITE, KIND_NAMED_SITE)
-
-    private const val BATCH_FETCH_TIMEOUT_MS = 15_000L
-    private const val DISCOVERY_TIMEOUT_MS = 20_000L
-    private const val DISCOVERY_LIMIT = 500
+    private const val CACHED_MANIFEST_FRESH_MS = 5 * 60_000L
 
     private val DEFAULT_BLOSSOM_SERVERS = listOf("https://blossom.primal.net")
 
@@ -83,8 +78,25 @@ object NsiteManager {
         "favicon-32x32.png",
     )
 
+    private data class CachedManifest(
+        val event: Event,
+        val fetchedAtMs: Long,
+    )
+
+    internal data class AuthorProfile(
+        val name: String,
+        val picture: String,
+    )
+
     private val installing = AtomicBoolean(false)
-    private val discoveredManifests = ConcurrentHashMap<String, Event>()
+    private val nsitesLock = Any()
+    private val storageMutex = Mutex()
+    private val activeInstallJob = AtomicReference<Job?>(null)
+    private val activeDiscoveryJob = AtomicReference<Job?>(null)
+    private val activeProfileJob = AtomicReference<Job?>(null)
+    private val discoveredManifests = ConcurrentHashMap<String, CachedManifest>()
+    private val authorProfileCache = ConcurrentHashMap<String, AuthorProfile>()
+    private val lastDiscoveredRelays = AtomicReference<List<NormalizedRelayUrl>>(emptyList())
 
     data class InstallProgress(
         val address: String,
@@ -95,12 +107,16 @@ object NsiteManager {
     sealed interface InstallEvent {
         data class Succeeded(val displayName: String) : InstallEvent
         data class Failed(val displayName: String, val reason: String) : InstallEvent
+        data class Cancelled(val displayName: String) : InstallEvent
     }
 
     sealed interface DiscoveryState {
         data object Idle : DiscoveryState
         data object Loading : DiscoveryState
-        data class Loaded(val nsites: List<DiscoveredNsite>) : DiscoveryState
+        data class Loaded(
+            val nsites: List<DiscoveredNsite>,
+            val isRefreshing: Boolean = false,
+        ) : DiscoveryState
         data class Error(val message: String) : DiscoveryState
     }
 
@@ -118,12 +134,19 @@ object NsiteManager {
         val iconUrl: String?,
         val lastUpdated: Long,
         val alreadyInstalled: Boolean,
+        val fileCount: Int = 0,
     )
 
     data class NsiteUpdate(
         val nsite: NsiteInfo,
         val newManifest: Event,
         val newAggregateHash: String,
+    )
+
+    data class UpdateCheckResult(
+        val updates: List<NsiteUpdate>,
+        val checkedAddresses: Set<String>,
+        val failedCount: Int,
     )
 
     private val _discoveryState = MutableStateFlow<DiscoveryState>(DiscoveryState.Idle)
@@ -134,6 +157,9 @@ object NsiteManager {
 
     private val _installEvents = MutableSharedFlow<InstallEvent>(extraBufferCapacity = 4)
     val installEvents: SharedFlow<InstallEvent> = _installEvents.asSharedFlow()
+
+    private val _installedNsites = MutableStateFlow<List<NsiteInfo>>(emptyList())
+    val installedNsites: StateFlow<List<NsiteInfo>> = _installedNsites.asStateFlow()
 
     private fun normalizeRemote(raw: String): NormalizedRelayUrl? {
         val n = RelayUrlNormalizer.normalizeOrNull(raw) ?: return null
@@ -147,14 +173,6 @@ object NsiteManager {
         return raw.mapNotNull { normalizeRemote(it) }.ifEmpty { Settings.DEFAULT_NSITE_RELAYS.mapNotNull { normalizeRemote(it) } }
     }
 
-    private fun dTagOf(ev: Event): String = ev.tags.firstOrNull { it.size >= 2 && it[0] == "d" }?.get(1) ?: ""
-
-    private fun addressOf(ev: Event): String = if (ev.kind == KIND_ROOT_SITE) {
-        "$KIND_ROOT_SITE:${ev.pubKey}"
-    } else {
-        "$KIND_NAMED_SITE:${ev.pubKey}:${dTagOf(ev)}"
-    }
-
     private fun aggregateHashOf(ev: Event): String = ev.tags.firstOrNull { it.size >= 3 && it[0] == "x" && it[2] == "aggregate" }?.get(1) ?: ""
 
     private fun titleOf(ev: Event): String = ev.tags.firstOrNull { it.size >= 2 && it[0] == "title" }?.get(1)?.takeIf { it.isNotBlank() } ?: ""
@@ -166,8 +184,7 @@ object NsiteManager {
 
     private fun serverHintsOf(ev: Event): List<String> = ev.tags.filter { it.size >= 2 && it[0] == "server" }.map { it[1] }
 
-    private fun highestPriorityIconHashOf(ev: Event): String? {
-        val paths = urlPathToSha256TagsOf(ev)
+    private fun highestPriorityIconHashOf(paths: List<Pair<String, String>>): String? {
         for (name in ICON_NAMES) {
             val match = paths.firstOrNull { (urlPath, _) -> urlPath.substringAfterLast('/').lowercase() == name }
             if (match != null) return match.second
@@ -175,9 +192,9 @@ object NsiteManager {
         return null
     }
 
-    private fun blossomIconUrlOf(ev: Event): String? {
-        val hash = highestPriorityIconHashOf(ev) ?: return null
-        val server = serverHintsOf(ev).mapNotNull { normalizeServerUrl(it) }.firstOrNull()
+    private fun blossomIconUrlOf(paths: List<Pair<String, String>>, serverHints: List<String>): String? {
+        val hash = highestPriorityIconHashOf(paths) ?: return null
+        val server = serverHints.mapNotNull { normalizeServerUrl(it) }.firstOrNull()
             ?: DEFAULT_BLOSSOM_SERVERS.first()
         return "$server/$hash"
     }
@@ -192,285 +209,160 @@ object NsiteManager {
         return null
     }
 
-    private fun displayNameOf(metadata: Event?, fallback: String): String {
-        if (metadata == null) return fallback
-        return try {
-            val node = JacksonMapper.mapper.readTree(metadata.content)
-            val name = node.get("display_name")?.asText()?.takeIf { it.isNotBlank() }
-                ?: node.get("name")?.asText()?.takeIf { it.isNotBlank() }
-            name ?: fallback
-        } catch (_: Exception) {
-            fallback
-        }
-    }
-
-    private fun pictureUrlOf(metadata: Event?): String {
-        if (metadata == null) return ""
-        return try {
-            val raw = JacksonMapper.mapper.readTree(metadata.content).get("picture")?.asText().orEmpty().trim()
-            if (isAllowedPictureUrl(raw)) raw else ""
-        } catch (_: Exception) {
-            ""
-        }
-    }
-
-    private fun isAllowedPictureUrl(url: String): Boolean = (url.startsWith("https://") || url.startsWith("http://")) && !relayClient.isPrivateIp(url)
-
     private fun hostnameSafeFolderNameFor(address: String): String = "nsite" + sha256Hex(address.toByteArray()).take(16)
 
     private fun shortPubkey(pubkey: String): String = if (pubkey.length > 12) "${pubkey.take(8)}…${pubkey.takeLast(4)}" else pubkey
 
-    private fun newestManifestPerAddress(manifests: List<Event>): HashMap<String, Event> {
-        val byAddress = HashMap<String, Event>()
-        for (ev in manifests) {
-            val addr = addressOf(ev)
-            val prev = byAddress[addr]
-            if (prev == null || prev.createdAt < ev.createdAt) byAddress[addr] = ev
+    /** Syncs the observable installed list and discovered items' installed badges with [Settings.nsites]. */
+    fun refreshInstalled() {
+        val currentInstalled = synchronized(nsitesLock) { Settings.nsites.toList() }
+        _installedNsites.value = currentInstalled
+        val installedAddresses = currentInstalled.mapTo(HashSet()) { it.address }
+        val state = _discoveryState.value
+        if (state is DiscoveryState.Loaded) {
+            val updated = state.nsites.map { nsite ->
+                val isInstalled = installedAddresses.contains(nsite.address)
+                if (nsite.alreadyInstalled == isInstalled) nsite else nsite.copy(alreadyInstalled = isInstalled)
+            }
+            _discoveryState.value = state.copy(nsites = updated)
         }
-        return byAddress
     }
 
-    suspend fun discover(): List<DiscoveredNsite> {
-        _discoveryState.value = DiscoveryState.Loading
-        return try {
-            val relays = nsiteOnlyRelaysOrDefaults()
+    /** Starts discovery if needed (or when [forceRefresh] is true), streaming results as relays respond. */
+    fun startDiscovery(forceRefresh: Boolean = false) {
+        refreshInstalled()
+        val relays = nsiteOnlyRelaysOrDefaults()
+        val current = _discoveryState.value
+        val sameRelays = lastDiscoveredRelays.get() == relays
+        if (!forceRefresh && current is DiscoveryState.Loaded && sameRelays) {
+            return
+        }
+        val running = activeDiscoveryJob.get()
+        val isRunningSameRelays = running?.isActive == true && sameRelays
+        if (!forceRefresh && isRunningSameRelays) {
+            return
+        }
+        running?.cancel()
+        activeProfileJob.getAndSet(null)?.cancel()
+        val revalidateProfiles = forceRefresh || !sameRelays
+        val job = appScope.launch(Dispatchers.IO) {
+            runDiscovery(relays, revalidateProfiles)
+        }
+        activeDiscoveryJob.set(job)
+    }
+
+    private suspend fun runDiscovery(
+        relays: List<NormalizedRelayUrl>,
+        revalidateProfiles: Boolean,
+    ) {
+        val existing = (_discoveryState.value as? DiscoveryState.Loaded)?.nsites.orEmpty()
+        _discoveryState.value = if (existing.isNotEmpty() && lastDiscoveredRelays.get() == relays) {
+            DiscoveryState.Loaded(existing, isRefreshing = true)
+        } else {
+            DiscoveryState.Loading
+        }
+        try {
             if (relays.isEmpty()) {
-                _discoveryState.value = DiscoveryState.Loaded(emptyList())
-                return emptyList()
+                lastDiscoveredRelays.set(emptyList())
+                _discoveryState.value = DiscoveryState.Loaded(emptyList(), isRefreshing = false)
+                return
             }
-            val manifests = collectManifests(relays)
-            val byAddress = newestManifestPerAddress(manifests)
-            discoveredManifests.clear()
-            discoveredManifests.putAll(byAddress)
-
-            val names = fetchDisplayNames(byAddress.values.map { it.pubKey }.toSet(), relays)
-            val installedAddresses = Settings.nsites.map { it.address }.toSet()
-
-            val result = byAddress.values.map { ev ->
-                val addr = addressOf(ev)
-                val dTag = if (ev.kind == KIND_NAMED_SITE) dTagOf(ev) else ""
-                val authorName = displayNameOf(names[ev.pubKey], "")
-                val name = titleOf(ev).ifBlank { dTag.ifBlank { authorName.ifBlank { shortPubkey(ev.pubKey) } } }
-                DiscoveredNsite(
-                    address = addr,
-                    pubkey = ev.pubKey,
-                    kind = ev.kind,
-                    dTag = dTag,
-                    displayName = name,
-                    description = descriptionOf(ev),
-                    authorName = authorName,
-                    authorPicture = pictureUrlOf(names[ev.pubKey]),
-                    aggregateHash = aggregateHashOf(ev),
-                    serverHints = serverHintsOf(ev),
-                    iconUrl = blossomIconUrlOf(ev),
-                    lastUpdated = ev.createdAt,
-                    alreadyInstalled = installedAddresses.contains(addr),
+            val byAddress = NsiteRelayFetcher.collectManifests(relayClient, relays) { partial ->
+                cacheManifests(partial)
+                _discoveryState.value = DiscoveryState.Loaded(
+                    nsites = buildDiscoveredList(partial),
+                    isRefreshing = true,
                 )
-            }.sortedByDescending { it.lastUpdated }
-
-            _discoveryState.value = DiscoveryState.Loaded(result)
-            result
+            }
+            cacheManifests(byAddress)
+            lastDiscoveredRelays.set(relays)
+            val result = buildDiscoveredList(byAddress)
+            _discoveryState.value = DiscoveryState.Loaded(result, isRefreshing = false)
+            scheduleProfileEnrichment(byAddress, relays, revalidateProfiles)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "nsite discovery failed", e)
-            _discoveryState.value = DiscoveryState.Error(e.message ?: "Discovery failed")
-            emptyList()
+            if (existing.isNotEmpty()) {
+                _discoveryState.value = DiscoveryState.Loaded(existing, isRefreshing = false)
+            } else {
+                _discoveryState.value = DiscoveryState.Error(e.message ?: "Discovery failed")
+            }
         }
     }
 
-    private suspend fun collectManifests(relays: List<NormalizedRelayUrl>): List<Event> {
-        val client = relayClient.client
-        if (!client.isActive()) client.connect()
-
-        val results = ConcurrentHashMap<String, Event>()
-        val subId = newSubId()
-        val eoseSeen: MutableSet<NormalizedRelayUrl> = ConcurrentHashMap.newKeySet()
-        val expected = relays.toSet()
-        val done = CompletableDeferred<Unit>()
-
-        val collector = object : RelayConnectionListener {
-            override suspend fun onIncomingMessage(relay: IRelayClient, msgStr: String, msg: Message) {
-                when (msg) {
-                    is EventMessage -> {
-                        if (msg.subId != subId) return
-                        val ev = msg.event
-                        val isSiteKind = ev.kind == KIND_ROOT_SITE || ev.kind == KIND_NAMED_SITE
-                        if (isSiteKind && ev.verify()) {
-                            results[ev.id] = ev
-                        }
-                    }
-                    is EoseMessage -> {
-                        if (msg.subId != subId) return
-                        markDone(relay)
-                    }
-                    else -> {}
-                }
-            }
-
-            override fun onCannotConnect(relay: IRelayClient, errorMessage: String) = markDone(relay)
-
-            private fun markDone(relay: IRelayClient) {
-                if (expected.contains(relay.url)) {
-                    eoseSeen.add(relay.url)
-                    if (eoseSeen.size >= expected.size) done.complete(Unit)
-                }
+    private fun cacheManifests(byAddress: Map<String, Event>) {
+        val nowMs = System.currentTimeMillis()
+        for ((addr, ev) in byAddress) {
+            val prev = discoveredManifests[addr]
+            if (prev == null || prev.event.createdAt <= ev.createdAt) {
+                discoveredManifests[addr] = CachedManifest(ev, nowMs)
             }
         }
-
-        client.addConnectionListener(collector)
-        try {
-            val filters = listOf(Filter(kinds = NSITE_KINDS, limit = DISCOVERY_LIMIT))
-            runCatching { client.subscribe(subId, relays.associateWith { filters }) }
-                .onFailure { Log.e(TAG, "nsite discovery subscribe failed", it) }
-            withTimeoutOrNull(DISCOVERY_TIMEOUT_MS) { done.await() }
-        } finally {
-            runCatching { client.unsubscribe(subId) }
-            client.removeConnectionListener(collector)
-        }
-        return results.values.toList()
     }
 
-    private suspend fun fetchDisplayNames(
-        pubkeys: Set<String>,
+    private fun buildDiscoveredList(byAddress: Map<String, Event>): List<DiscoveredNsite> {
+        val installedAddresses = synchronized(nsitesLock) { Settings.nsites.mapTo(HashSet()) { it.address } }
+        return byAddress.values.map { ev ->
+            val addr = nsiteAddressOf(ev)
+            val dTag = if (ev.kind == KIND_NAMED_SITE) nsiteDTagOf(ev) else ""
+            val profile = authorProfileCache[ev.pubKey]
+            val authorName = profile?.name.orEmpty()
+            val name = titleOf(ev).ifBlank { dTag.ifBlank { authorName.ifBlank { shortPubkey(ev.pubKey) } } }
+            val paths = urlPathToSha256TagsOf(ev)
+            val serverHints = serverHintsOf(ev)
+            DiscoveredNsite(
+                address = addr,
+                pubkey = ev.pubKey,
+                kind = ev.kind,
+                dTag = dTag,
+                displayName = name,
+                description = descriptionOf(ev),
+                authorName = authorName,
+                authorPicture = profile?.picture.orEmpty(),
+                aggregateHash = aggregateHashOf(ev),
+                serverHints = serverHints,
+                iconUrl = blossomIconUrlOf(paths, serverHints),
+                lastUpdated = ev.createdAt,
+                alreadyInstalled = installedAddresses.contains(addr),
+                fileCount = paths.size,
+            )
+        }.sortedByDescending { it.lastUpdated }
+    }
+
+    private fun scheduleProfileEnrichment(
+        byAddress: Map<String, Event>,
         relays: List<NormalizedRelayUrl>,
-    ): Map<String, Event> {
-        if (pubkeys.isEmpty()) return emptyMap()
-        val client = relayClient.client
-        if (!client.isActive()) client.connect()
+        revalidateAll: Boolean,
+    ) {
+        val targetPubkeys = byAddress.values
+            .mapTo(HashSet()) { it.pubKey }
+            .filterTo(HashSet()) { revalidateAll || !authorProfileCache.containsKey(it) }
+        if (targetPubkeys.isEmpty()) return
 
-        val results = ConcurrentHashMap<String, Event>()
-        val subId = newSubId()
-        val eoseSeen: MutableSet<NormalizedRelayUrl> = ConcurrentHashMap.newKeySet()
-        val expected = relays.toSet()
-        val done = CompletableDeferred<Unit>()
-
-        val collector = object : RelayConnectionListener {
-            override suspend fun onIncomingMessage(relay: IRelayClient, msgStr: String, msg: Message) {
-                when (msg) {
-                    is EventMessage -> {
-                        if (msg.subId != subId) return
-                        val ev = msg.event
-                        if (ev.kind != 0 || ev.pubKey !in pubkeys || !ev.verify()) return
-                        val prev = results[ev.pubKey]
-                        if (prev == null || prev.createdAt < ev.createdAt) results[ev.pubKey] = ev
-                    }
-                    is EoseMessage -> {
-                        if (msg.subId != subId) return
-                        markDone(relay)
-                    }
-                    else -> {}
+        val job = appScope.launch(Dispatchers.IO) {
+            val profileEvents = NsiteRelayFetcher.fetchProfiles(relayClient, targetPubkeys, relays)
+            if (profileEvents.isEmpty()) return@launch
+            var changed = false
+            for ((pubkey, ev) in profileEvents) {
+                val parsed = parseNsiteAuthorProfile(ev.content) { relayClient.isPrivateIp(it) }
+                if (parsed.name.isNotBlank() || parsed.picture.isNotBlank()) {
+                    if (authorProfileCache.put(pubkey, parsed) != parsed) changed = true
                 }
             }
-
-            override fun onCannotConnect(relay: IRelayClient, errorMessage: String) = markDone(relay)
-
-            private fun markDone(relay: IRelayClient) {
-                if (expected.contains(relay.url)) {
-                    eoseSeen.add(relay.url)
-                    if (eoseSeen.size >= expected.size) done.complete(Unit)
-                }
+            val current = _discoveryState.value
+            if (changed && current is DiscoveryState.Loaded && lastDiscoveredRelays.get() == relays) {
+                _discoveryState.value = current.copy(nsites = buildDiscoveredList(byAddress))
             }
         }
-
-        client.addConnectionListener(collector)
-        try {
-            val filters = listOf(Filter(kinds = listOf(0), authors = pubkeys.toList()))
-            runCatching { client.subscribe(subId, relays.associateWith { filters }) }
-            withTimeoutOrNull(BATCH_FETCH_TIMEOUT_MS) { done.await() }
-        } finally {
-            runCatching { client.unsubscribe(subId) }
-            client.removeConnectionListener(collector)
-        }
-        return results
-    }
-
-    internal fun matchesExpectedManifest(
-        event: Event,
-        pubkey: String,
-        kind: Int,
-        dTag: String,
-        verifySignature: (Event) -> Boolean = { it.verify() },
-    ): Boolean {
-        if (event.kind != kind || event.pubKey != pubkey) return false
-        if (dTag.isNotEmpty() && dTagOf(event) != dTag) return false
-        return verifySignature(event)
-    }
-
-    private suspend fun fetchManifest(
-        pubkey: String,
-        kind: Int,
-        dTag: String,
-        relays: List<NormalizedRelayUrl>,
-    ): Event? {
-        if (relays.isEmpty()) return null
-        val client = relayClient.client
-        if (!client.isActive()) client.connect()
-
-        val best = AtomicReference<Event?>(null)
-        val subId = newSubId()
-        val eoseSeen: MutableSet<NormalizedRelayUrl> = ConcurrentHashMap.newKeySet()
-        val expected = relays.toSet()
-        val done = CompletableDeferred<Unit>()
-
-        val collector = object : RelayConnectionListener {
-            override suspend fun onIncomingMessage(relay: IRelayClient, msgStr: String, msg: Message) {
-                when (msg) {
-                    is EventMessage -> {
-                        if (msg.subId != subId) return
-                        val ev = msg.event
-                        if (!matchesExpectedManifest(ev, pubkey, kind, dTag)) return
-                        best.updateAndGet { prev ->
-                            if (prev == null || ev.createdAt > prev.createdAt) ev else prev
-                        }
-                    }
-                    is EoseMessage -> {
-                        if (msg.subId != subId) return
-                        markDone(relay)
-                    }
-                    else -> {}
-                }
-            }
-
-            override fun onCannotConnect(relay: IRelayClient, errorMessage: String) = markDone(relay)
-
-            private fun markDone(relay: IRelayClient) {
-                if (expected.contains(relay.url)) {
-                    eoseSeen.add(relay.url)
-                    if (eoseSeen.size >= expected.size) done.complete(Unit)
-                }
-            }
-        }
-
-        val filters = listOf(
-            Filter(
-                kinds = listOf(kind),
-                authors = listOf(pubkey),
-                tags = if (dTag.isNotEmpty()) mapOf("d" to listOf(dTag)) else null,
-                limit = 1,
-            ),
-        )
-        client.addConnectionListener(collector)
-        return try {
-            runCatching { client.subscribe(subId, relays.associateWith { filters }) }
-            withTimeoutOrNull(BATCH_FETCH_TIMEOUT_MS) { done.await() }
-            best.get()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "fetch manifest $kind:$pubkey failed", e)
-            null
-        } finally {
-            runCatching { client.unsubscribe(subId) }
-            client.removeConnectionListener(collector)
-        }
+        activeProfileJob.getAndSet(job)?.cancel()
     }
 
     private suspend fun resolveServers(pubkey: String, manifest: Event, relays: List<NormalizedRelayUrl>): List<String> {
         val fromManifest = serverHintsOf(manifest).mapNotNull { normalizeServerUrl(it) }
         if (fromManifest.isNotEmpty()) return fromManifest.distinct()
 
-        val serverList = fetchManifest(pubkey, KIND_SERVER_LIST, "", relays)
+        val serverList = NsiteRelayFetcher.fetchManifest(relayClient, pubkey, KIND_SERVER_LIST, "", relays)
         val fromList = serverList?.let { serverHintsOf(it).mapNotNull { url -> normalizeServerUrl(url) } } ?: emptyList()
         return fromList.distinct().ifEmpty { DEFAULT_BLOSSOM_SERVERS }
     }
@@ -489,20 +381,46 @@ object NsiteManager {
             _installEvents.tryEmit(InstallEvent.Failed(discovered.displayName, "Another nsite operation is running"))
             return
         }
-        _installProgress.value = InstallProgress(discovered.address, 0, 0)
-        appScope.launch(Dispatchers.IO) {
-            val result = try {
-                performInstall(discovered) { downloaded, total ->
-                    _installProgress.value = InstallProgress(discovered.address, downloaded, total)
+        _installProgress.value = InstallProgress(discovered.address, 0, discovered.fileCount)
+        val released = AtomicBoolean(false)
+        lateinit var job: Job
+        job = appScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            runInstallJob(discovered, released, job)
+        }
+        job.invokeOnCompletion { cause ->
+            if (released.compareAndSet(false, true)) {
+                releaseInstallSlot(job)
+                if (cause is CancellationException) {
+                    _installEvents.tryEmit(InstallEvent.Cancelled(discovered.displayName))
                 }
-            } finally {
-                _installProgress.value = null
-                installing.set(false)
             }
-            if (result.isSuccess) {
-                markDiscoveredInstalled(discovered.address)
-                _installEvents.tryEmit(InstallEvent.Succeeded(discovered.displayName))
-            } else {
+        }
+        activeInstallJob.set(job)
+        job.start()
+    }
+
+    private suspend fun runInstallJob(
+        discovered: DiscoveredNsite,
+        released: AtomicBoolean,
+        job: Job,
+    ) {
+        var cancelled = false
+        val result = try {
+            performInstall(discovered) { downloaded, total ->
+                _installProgress.value = InstallProgress(discovered.address, downloaded, total)
+            }
+        } catch (_: CancellationException) {
+            cancelled = true
+            Result.failure(CancellationException("Cancelled"))
+        } finally {
+            if (released.compareAndSet(false, true)) {
+                releaseInstallSlot(job)
+            }
+        }
+        when {
+            cancelled -> _installEvents.tryEmit(InstallEvent.Cancelled(discovered.displayName))
+            result.isSuccess -> _installEvents.tryEmit(InstallEvent.Succeeded(discovered.displayName))
+            else -> {
                 val error = result.exceptionOrNull()
                 Log.e(TAG, "Failed to install ${discovered.displayName} (${discovered.address})", error)
                 _installEvents.tryEmit(InstallEvent.Failed(discovered.displayName, error?.message.orEmpty()))
@@ -510,26 +428,32 @@ object NsiteManager {
         }
     }
 
+    private fun releaseInstallSlot(job: Job) {
+        activeInstallJob.compareAndSet(job, null)
+        _installProgress.value = null
+        installing.set(false)
+    }
+
+    /** Cancels the active nsite install, aborting in-flight blob downloads and cleaning up temp files. */
+    fun cancelInstall() {
+        activeInstallJob.get()?.cancel()
+    }
+
     private suspend fun performInstall(
         discovered: DiscoveredNsite,
         onProgress: ((downloaded: Int, total: Int) -> Unit)? = null,
     ): Result<NsiteInfo> {
         val relays = nsiteOnlyRelaysOrDefaults()
-        val fetched = fetchManifest(discovered.pubkey, discovered.kind, discovered.dTag, relays)
-        val cached = discoveredManifests[discovered.address]
-        val manifest = selectNewestValidManifest(fetched, cached, discovered.pubkey, discovered.kind, discovered.dTag)
+        val cachedEntry = discoveredManifests[discovered.address]
+        val isFreshCache = cachedEntry != null && (System.currentTimeMillis() - cachedEntry.fetchedAtMs) < CACHED_MANIFEST_FRESH_MS
+        val fetched = if (isFreshCache) {
+            null
+        } else {
+            NsiteRelayFetcher.fetchManifest(relayClient, discovered.pubkey, discovered.kind, discovered.dTag, relays)
+        }
+        val manifest = selectNewestValidManifest(fetched, cachedEntry?.event, discovered.pubkey, discovered.kind, discovered.dTag)
             ?: return Result.failure(IllegalStateException("Could not fetch manifest"))
         return downloadAndStore(discovered.address, discovered.pubkey, discovered.kind, discovered.dTag, discovered.displayName, manifest, relays, onProgress = onProgress)
-    }
-
-    private fun markDiscoveredInstalled(address: String) {
-        val current = _discoveryState.value
-        if (current is DiscoveryState.Loaded) {
-            val updated = current.nsites.map { nsite ->
-                if (nsite.address == address) nsite.copy(alreadyInstalled = true) else nsite
-            }
-            _discoveryState.value = DiscoveryState.Loaded(updated)
-        }
     }
 
     /** Re-downloads an nsite whose manifest changed. */
@@ -545,13 +469,13 @@ object NsiteManager {
         }
     }
 
-    suspend fun applyUpdateByAddress(address: String): Result<NsiteInfo> {
-        val nsite = Settings.nsites.firstOrNull { it.address == address }
-            ?: return Result.failure(IllegalStateException("nsite not installed"))
+    suspend fun applyUpdateByAddress(address: String): Result<NsiteInfo> = withContext(Dispatchers.IO) {
+        val nsite = synchronized(nsitesLock) { Settings.nsites.firstOrNull { it.address == address } }
+            ?: return@withContext Result.failure(IllegalStateException("nsite not installed"))
         val relays = nsiteOnlyRelaysOrDefaults()
-        val manifest = fetchManifest(nsite.pubkey, nsite.kind, nsite.dTag, relays)
-            ?: return Result.failure(IllegalStateException("Could not fetch manifest"))
-        return applyUpdate(NsiteUpdate(nsite, manifest, aggregateHashOf(manifest)))
+        val manifest = NsiteRelayFetcher.fetchManifest(relayClient, nsite.pubkey, nsite.kind, nsite.dTag, relays)
+            ?: return@withContext Result.failure(IllegalStateException("Could not fetch manifest"))
+        applyUpdate(NsiteUpdate(nsite, manifest, aggregateHashOf(manifest)))
     }
 
     private suspend fun downloadAndStore(
@@ -565,7 +489,7 @@ object NsiteManager {
         autoUpdate: Boolean = false,
         onProgress: ((downloaded: Int, total: Int) -> Unit)? = null,
     ): Result<NsiteInfo> {
-        if (!matchesExpectedManifest(manifest, pubkey, kind, dTag)) {
+        if (!matchesExpectedNsiteManifest(manifest, pubkey, kind, dTag)) {
             return Result.failure(IllegalStateException("Manifest signature or identity verification failed"))
         }
         val paths = urlPathToSha256TagsOf(manifest)
@@ -575,32 +499,6 @@ object NsiteManager {
         if (servers.isEmpty()) return Result.failure(IllegalStateException("No blossom servers found"))
 
         val folderName = hostnameSafeFolderNameFor(address)
-        return installFolder(folderName, paths, servers, onProgress).map {
-            val info = NsiteInfo(
-                address = address,
-                pubkey = pubkey,
-                kind = kind,
-                dTag = dTag,
-                displayName = displayName,
-                description = descriptionOf(manifest),
-                folderName = folderName,
-                aggregateHash = aggregateHashOf(manifest),
-                autoUpdate = autoUpdate,
-                lastChecked = TimeUtils.now(),
-            )
-            upsert(info)
-            CustomWebSocketService.server?.startNsiteServer(info)
-            info
-        }
-    }
-
-    private suspend fun installFolder(
-        folderName: String,
-        paths: List<Pair<String, String>>,
-        servers: List<String>,
-        onProgress: ((downloaded: Int, total: Int) -> Unit)?,
-    ): Result<Unit> {
-        val rootDir = File(context.filesDir, "nsites/$folderName")
         val tmpDir = File(context.filesDir, "nsites/$folderName.tmp")
         tmpDir.deleteRecursively()
         tmpDir.mkdirs()
@@ -609,62 +507,161 @@ object NsiteManager {
             return Result.failure(it)
         }
 
+        val info = NsiteInfo(
+            address = address,
+            pubkey = pubkey,
+            kind = kind,
+            dTag = dTag,
+            displayName = displayName,
+            description = descriptionOf(manifest),
+            folderName = folderName,
+            aggregateHash = aggregateHashOf(manifest),
+            autoUpdate = autoUpdate,
+            lastChecked = TimeUtils.now(),
+        )
+        return finalizeInstall(tmpDir, info)
+    }
+
+    private suspend fun finalizeInstall(tmpDir: File, info: NsiteInfo): Result<NsiteInfo> = storageMutex.withLock {
+        val rootDir = File(context.filesDir, "nsites/${info.folderName}")
         rootDir.deleteRecursively()
         if (!tmpDir.renameTo(rootDir)) {
             tmpDir.deleteRecursively()
-            return Result.failure(IllegalStateException("Failed to finalize nsite folder"))
+            return@withLock Result.failure(IllegalStateException("Failed to finalize nsite folder"))
         }
-        return Result.success(Unit)
+        synchronized(nsitesLock) {
+            val updated = Settings.nsites.toMutableList()
+            val idx = updated.indexOfFirst { it.address == info.address }
+            if (idx >= 0) updated[idx] = info else updated.add(info)
+            Settings.nsites = updated
+        }
+        LocalPreferences.saveSettingsToEncryptedStorage(Settings, context)
+        CustomWebSocketService.server?.startNsiteServer(info)
+        refreshInstalled()
+        Result.success(info)
     }
 
-    /** Re-fetches every installed manifest and returns the ones whose aggregate hash changed. */
-    suspend fun checkForUpdates(): List<NsiteUpdate> {
+    /** Re-fetches every installed manifest concurrently and reports updates alongside unreachable counts. */
+    suspend fun checkForUpdates(): UpdateCheckResult = coroutineScope {
         val relays = nsiteOnlyRelaysOrDefaults()
+        val current = synchronized(nsitesLock) { Settings.nsites.toList() }
+        if (current.isEmpty()) return@coroutineScope UpdateCheckResult(emptyList(), emptySet(), 0)
+
+        val fetched = current.map { nsite ->
+            async(Dispatchers.IO) {
+                nsite to NsiteRelayFetcher.fetchManifest(relayClient, nsite.pubkey, nsite.kind, nsite.dTag, relays)
+            }
+        }.awaitAll()
+
         val updates = mutableListOf<NsiteUpdate>()
-        val current = Settings.nsites.toList()
-        for (nsite in current) {
-            val manifest = fetchManifest(nsite.pubkey, nsite.kind, nsite.dTag, relays) ?: continue
+        val checked = HashSet<String>()
+        var failedCount = 0
+        val now = TimeUtils.now()
+
+        for ((nsite, manifest) in fetched) {
+            if (manifest == null) {
+                failedCount++
+                continue
+            }
+            checked.add(nsite.address)
             val newHash = aggregateHashOf(manifest)
-            updateLastChecked(nsite.address, TimeUtils.now())
             if (newHash.isNotBlank() && newHash != nsite.aggregateHash) {
                 updates.add(NsiteUpdate(nsite, manifest, newHash))
             }
         }
-        return updates
+
+        if (checked.isNotEmpty()) {
+            storageMutex.withLock {
+                synchronized(nsitesLock) {
+                    Settings.nsites = Settings.nsites.map { existing ->
+                        if (existing.address in checked) existing.copy(lastChecked = now) else existing
+                    }.toMutableList()
+                }
+                LocalPreferences.saveSettingsToEncryptedStorage(Settings, context)
+                refreshInstalled()
+            }
+        }
+
+        UpdateCheckResult(updates, checked, failedCount)
     }
 
     fun setAutoUpdate(address: String, enabled: Boolean) {
-        val idx = Settings.nsites.indexOfFirst { it.address == address }
-        if (idx < 0) return
-        Settings.nsites[idx] = Settings.nsites[idx].copy(autoUpdate = enabled)
-        LocalPreferences.saveSettingsToEncryptedStorage(Settings, context)
+        appScope.launch(Dispatchers.IO) {
+            storageMutex.withLock {
+                val changed = synchronized(nsitesLock) {
+                    val idx = Settings.nsites.indexOfFirst { it.address == address }
+                    if (idx < 0) {
+                        false
+                    } else {
+                        val updated = Settings.nsites.toMutableList()
+                        updated[idx] = updated[idx].copy(autoUpdate = enabled)
+                        Settings.nsites = updated
+                        true
+                    }
+                }
+                if (changed) {
+                    LocalPreferences.saveSettingsToEncryptedStorage(Settings, context)
+                    refreshInstalled()
+                }
+            }
+        }
     }
 
     fun delete(address: String) {
-        val nsite = Settings.nsites.firstOrNull { it.address == address } ?: return
-        Settings.nsites.removeAll { it.address == address }
-        LocalPreferences.saveSettingsToEncryptedStorage(Settings, context)
-        File(context.filesDir, "nsites/${nsite.folderName}").deleteRecursively()
-        CustomWebSocketService.server?.stopNsiteServer(nsite.folderName)
-    }
-
-    private fun upsert(info: NsiteInfo) {
-        val idx = Settings.nsites.indexOfFirst { it.address == info.address }
-        if (idx >= 0) Settings.nsites[idx] = info else Settings.nsites.add(info)
-        LocalPreferences.saveSettingsToEncryptedStorage(Settings, context)
-    }
-
-    private fun updateLastChecked(address: String, time: Long) {
-        val idx = Settings.nsites.indexOfFirst { it.address == address }
-        if (idx < 0) return
-        Settings.nsites[idx] = Settings.nsites[idx].copy(lastChecked = time)
-        LocalPreferences.saveSettingsToEncryptedStorage(Settings, context)
+        appScope.launch(Dispatchers.IO) {
+            storageMutex.withLock {
+                val nsite = synchronized(nsitesLock) {
+                    val existing = Settings.nsites.firstOrNull { it.address == address } ?: return@synchronized null
+                    Settings.nsites = Settings.nsites.filterNot { it.address == address }.toMutableList()
+                    existing
+                } ?: return@withLock
+                LocalPreferences.saveSettingsToEncryptedStorage(Settings, context)
+                File(context.filesDir, "nsites/${nsite.folderName}").deleteRecursively()
+                CustomWebSocketService.server?.stopNsiteServer(nsite.folderName)
+                refreshInstalled()
+            }
+        }
     }
 
     private fun sha256Hex(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
         return digest.joinToString("") { "%02x".format(it) }
     }
+}
+
+internal fun nsiteDTagOf(ev: Event): String = ev.tags.firstOrNull { it.size >= 2 && it[0] == "d" }?.get(1) ?: ""
+
+internal fun nsiteAddressOf(ev: Event): String = if (ev.kind == NsiteManager.KIND_ROOT_SITE) {
+    "${NsiteManager.KIND_ROOT_SITE}:${ev.pubKey}"
+} else {
+    "${NsiteManager.KIND_NAMED_SITE}:${ev.pubKey}:${nsiteDTagOf(ev)}"
+}
+
+internal fun parseNsiteAuthorProfile(
+    content: String,
+    isPrivateIp: (String) -> Boolean,
+): NsiteManager.AuthorProfile = try {
+    val node = JacksonMapper.mapper.readTree(content)
+    val name = node.get("display_name")?.asText()?.takeIf { it.isNotBlank() }
+        ?: node.get("name")?.asText()?.takeIf { it.isNotBlank() }
+        ?: ""
+    val rawPicture = node.get("picture")?.asText().orEmpty().trim()
+    val allowed = (rawPicture.startsWith("https://") || rawPicture.startsWith("http://")) && !isPrivateIp(rawPicture)
+    NsiteManager.AuthorProfile(name = name, picture = if (allowed) rawPicture else "")
+} catch (_: Exception) {
+    NsiteManager.AuthorProfile(name = "", picture = "")
+}
+
+internal fun matchesExpectedNsiteManifest(
+    event: Event,
+    pubkey: String,
+    kind: Int,
+    dTag: String,
+    verifySignature: (Event) -> Boolean = { it.verify() },
+): Boolean {
+    if (event.kind != kind || event.pubKey != pubkey) return false
+    if (dTag.isNotEmpty() && nsiteDTagOf(event) != dTag) return false
+    return verifySignature(event)
 }
 
 internal fun selectNewestValidManifest(
@@ -675,8 +672,8 @@ internal fun selectNewestValidManifest(
     dTag: String,
     verifySignature: (Event) -> Boolean = { it.verify() },
 ): Event? {
-    val validFetched = fetched?.takeIf { NsiteManager.matchesExpectedManifest(it, pubkey, kind, dTag, verifySignature) }
-    val validCached = cached?.takeIf { NsiteManager.matchesExpectedManifest(it, pubkey, kind, dTag, verifySignature) }
+    val validFetched = fetched?.takeIf { matchesExpectedNsiteManifest(it, pubkey, kind, dTag, verifySignature) }
+    val validCached = cached?.takeIf { matchesExpectedNsiteManifest(it, pubkey, kind, dTag, verifySignature) }
     return when {
         validFetched == null -> validCached
         validCached == null -> validFetched

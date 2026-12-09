@@ -98,7 +98,11 @@ private fun LazyListScope.nsiteRelayItems(
             EmptyListHint(stringResource(R.string.nsite_relays_hint))
         }
     }
-    items(relays.toList()) { relay ->
+    items(
+        items = relays.toList(),
+        key = { it },
+        contentType = { "relay" },
+    ) { relay ->
         PubkeyListItem(
             text = relay,
             onDelete = { onDelete(relay) },

@@ -38,6 +38,7 @@ object Settings {
      */
     val DEFAULT_NSITE_RELAYS = setOf(
         "wss://nsite.run/",
+        "wss://relay.nsite.lol/",
         "wss://nos.lol/",
         "wss://nostr.land/",
     )

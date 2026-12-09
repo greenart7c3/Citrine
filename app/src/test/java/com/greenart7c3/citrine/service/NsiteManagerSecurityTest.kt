@@ -40,11 +40,11 @@ class NsiteManagerSecurityTest {
     fun matchesExpectedManifestRejectsUnverifiedOrMismatchedEvents() {
         val validNamed = manifest(authorPub, NsiteManager.KIND_NAMED_SITE, dTag = "blog")
 
-        assertTrue(NsiteManager.matchesExpectedManifest(validNamed, authorPub, NsiteManager.KIND_NAMED_SITE, "blog") { true })
-        assertFalse(NsiteManager.matchesExpectedManifest(validNamed, authorPub, NsiteManager.KIND_NAMED_SITE, "blog") { false })
-        assertFalse(NsiteManager.matchesExpectedManifest(manifest(attackerPub, NsiteManager.KIND_NAMED_SITE, "blog"), authorPub, NsiteManager.KIND_NAMED_SITE, "blog") { true })
-        assertFalse(NsiteManager.matchesExpectedManifest(manifest(authorPub, NsiteManager.KIND_ROOT_SITE, "blog"), authorPub, NsiteManager.KIND_NAMED_SITE, "blog") { true })
-        assertFalse(NsiteManager.matchesExpectedManifest(manifest(authorPub, NsiteManager.KIND_NAMED_SITE, "other"), authorPub, NsiteManager.KIND_NAMED_SITE, "blog") { true })
+        assertTrue(matchesExpectedNsiteManifest(validNamed, authorPub, NsiteManager.KIND_NAMED_SITE, "blog") { true })
+        assertFalse(matchesExpectedNsiteManifest(validNamed, authorPub, NsiteManager.KIND_NAMED_SITE, "blog") { false })
+        assertFalse(matchesExpectedNsiteManifest(manifest(attackerPub, NsiteManager.KIND_NAMED_SITE, "blog"), authorPub, NsiteManager.KIND_NAMED_SITE, "blog") { true })
+        assertFalse(matchesExpectedNsiteManifest(manifest(authorPub, NsiteManager.KIND_ROOT_SITE, "blog"), authorPub, NsiteManager.KIND_NAMED_SITE, "blog") { true })
+        assertFalse(matchesExpectedNsiteManifest(manifest(authorPub, NsiteManager.KIND_NAMED_SITE, "other"), authorPub, NsiteManager.KIND_NAMED_SITE, "blog") { true })
     }
 
     @Test
