@@ -36,8 +36,11 @@ import com.vitorpamplona.quartz.nip40Expiration.expiration
 import com.vitorpamplona.quartz.utils.TimeUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 
 /**
@@ -72,11 +75,16 @@ object CrashReportSender {
      *
      * Uses its own [NostrClient] (with the app's Tor/proxy policy through the shared factory)
      * because the shared client may be disconnected by background work while this is in flight.
+     * Runs in a child scope cancelled in `finally` because [NostrClient] starts an Eagerly-shared
+     * relay-state flow sampled every 300 ms that `disconnect()` does not stop.
      */
     suspend fun send(report: String, signer: NostrSigner): Boolean {
         if (report.isBlank()) return false
 
-        val client = NostrClient(relayClient.factory, appScope)
+        val clientScope = CoroutineScope(
+            appScope.coroutineContext + SupervisorJob(appScope.coroutineContext[Job]),
+        )
+        val client = NostrClient(relayClient.factory, clientScope)
 
         return try {
             client.connect()
@@ -106,6 +114,7 @@ object CrashReportSender {
             false
         } finally {
             client.disconnect()
+            clientScope.cancel()
         }
     }
 
