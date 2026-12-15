@@ -9,6 +9,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
 import java.net.InetAddress
 import java.net.URI
 import kotlinx.coroutines.CoroutineScope
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 class AppRelayClient(scope: CoroutineScope) : RelayClient {
     override val factory = OkHttpWebSocket.Builder { url ->
@@ -36,9 +37,19 @@ class AppRelayClient(scope: CoroutineScope) : RelayClient {
     private fun extractHost(url: String): String? {
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return null
-        val withScheme = if (trimmed.contains("://")) trimmed else "http://$trimmed"
-        val parsedHost = runCatching { URI(withScheme).host }.getOrNull()
-        return parsedHost?.lowercase()?.trim('[', ']')?.substringBefore('%')?.takeIf { it.isNotBlank() }
+        val normalized = when {
+            trimmed.startsWith("wss://", ignoreCase = true) -> "https://${trimmed.substring(6)}"
+            trimmed.startsWith("ws://", ignoreCase = true) -> "http://${trimmed.substring(5)}"
+            trimmed.contains("://") -> trimmed
+            else -> "http://$trimmed"
+        }
+        val parsedHost = normalized.toHttpUrlOrNull()?.host ?: runCatching { URI(normalized).host }.getOrNull()
+        return parsedHost
+            ?.lowercase()
+            ?.trim('[', ']')
+            ?.substringBefore('%')
+            ?.trimEnd('.')
+            ?.takeIf { it.isNotBlank() }
     }
 
     private fun isPrivateCanonicalIp(canonical: String): Boolean {

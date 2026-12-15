@@ -6,6 +6,9 @@ import com.greenart7c3.citrine.okhttp.HttpClientManager
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
@@ -26,6 +29,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.Call
+import okhttp3.Dns
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okhttp3.Response
 
@@ -37,6 +43,8 @@ internal object NsiteBlobDownloader {
     private const val MAX_CONCURRENT_BLOBS = 6
     private const val MAX_ATTEMPTS_PER_BLOB = 2
     private const val RETRY_DELAY_MS = 500L
+    private const val MAX_REDIRECTS = 5
+    private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
 
     internal suspend fun downloadAll(
         tmpDir: File,
@@ -159,26 +167,146 @@ internal object NsiteBlobDownloader {
 
     private fun isInside(file: File, dir: File): Boolean = file.path.startsWith(dir.path + File.separator)
 
+    private sealed interface BlobResponseOutcome {
+        data object Succeeded : BlobResponseOutcome
+        data class Redirect(val nextUrl: HttpUrl) : BlobResponseOutcome
+        data object Failed : BlobResponseOutcome
+    }
+
     private suspend fun fetchVerifiedBlob(
         relayClient: RelayClient,
         server: String,
         sha256: String,
         outFile: File,
     ): Boolean {
-        val client = HttpClientManager.getHttpClient(relayClient.shouldUseProxyFor(server))
-            .newBuilder()
-            .callTimeout(Duration.ofSeconds(BLOB_CALL_TIMEOUT_SECONDS))
-            .build()
-        val request = Request.Builder().url("$server/$sha256").get().build()
-        val call = client.newCall(request)
-        return executeCancellable(call) { response ->
-            verifyAndWriteResponse(response, server, sha256, outFile)
-        }.getOrElse { error ->
-            outFile.delete()
-            if (error is CancellationException) throw error
-            Log.w(TAG, "blob download failed from $server: ${error.message}")
-            false
+        val initialUrl = "$server/$sha256".toHttpUrlOrNull() ?: return false
+        return fetchBlobFollowingRedirects(
+            initialUrl = initialUrl,
+            sha256 = sha256,
+            outFile = outFile,
+            relayClient = relayClient,
+        ) { url, useProxy ->
+            val builder = HttpClientManager.getHttpClient(useProxy)
+                .newBuilder()
+                .callTimeout(Duration.ofSeconds(BLOB_CALL_TIMEOUT_SECONDS))
+            if (!useProxy) {
+                builder.dns(publicOnlyDns(relayClient))
+            }
+            builder.build().newCall(Request.Builder().url(url).get().build())
         }
+    }
+
+    internal suspend fun fetchBlobFollowingRedirects(
+        initialUrl: HttpUrl,
+        sha256: String,
+        outFile: File,
+        relayClient: RelayClient,
+        createCall: (url: HttpUrl, useProxy: Boolean) -> Call,
+    ): Boolean {
+        if (!isAllowedBlobUrl(initialUrl, relayClient)) {
+            Log.w(TAG, "blocked blob URL for $sha256 from ${initialUrl.host}")
+            return false
+        }
+        var currentUrl: HttpUrl? = initialUrl
+        var useProxy = relayClient.shouldUseProxyFor(hostOnlyUrl(initialUrl))
+        var hops = 0
+        var succeeded = false
+        while (currentUrl != null && !succeeded) {
+            currentCoroutineContext().ensureActive()
+            val hopUrl = currentUrl
+            val outcome = executeCancellable(createCall(hopUrl, useProxy)) { response ->
+                handleBlobResponse(response, hopUrl, sha256, outFile, relayClient)
+            }.getOrElse { error ->
+                outFile.delete()
+                if (error is CancellationException) throw error
+                Log.w(TAG, "blob download failed from ${hopUrl.host}: ${error.message}")
+                BlobResponseOutcome.Failed
+            }
+            when (outcome) {
+                BlobResponseOutcome.Succeeded -> succeeded = true
+                BlobResponseOutcome.Failed -> currentUrl = null
+                is BlobResponseOutcome.Redirect -> {
+                    if (hops >= MAX_REDIRECTS) {
+                        Log.w(TAG, "blob $sha256 from ${initialUrl.host} exceeded $MAX_REDIRECTS redirects")
+                        currentUrl = null
+                    } else {
+                        hops++
+                        useProxy = useProxy || relayClient.shouldUseProxyFor(hostOnlyUrl(outcome.nextUrl))
+                        currentUrl = outcome.nextUrl
+                    }
+                }
+            }
+        }
+        return succeeded
+    }
+
+    private fun handleBlobResponse(
+        response: Response,
+        currentUrl: HttpUrl,
+        sha256: String,
+        outFile: File,
+        relayClient: RelayClient,
+    ): BlobResponseOutcome {
+        if (response.code in REDIRECT_STATUS_CODES) {
+            val nextUrl = resolveValidatedRedirectUrl(currentUrl, response.header("Location"), relayClient)
+            return if (nextUrl != null) {
+                BlobResponseOutcome.Redirect(nextUrl)
+            } else {
+                Log.w(TAG, "blocked or invalid redirect for $sha256 from ${currentUrl.host}")
+                BlobResponseOutcome.Failed
+            }
+        }
+        return if (verifyAndWriteResponse(response, currentUrl.host, sha256, outFile)) {
+            BlobResponseOutcome.Succeeded
+        } else {
+            BlobResponseOutcome.Failed
+        }
+    }
+
+    internal fun resolveValidatedRedirectUrl(
+        currentUrl: HttpUrl,
+        location: String?,
+        relayClient: RelayClient,
+    ): HttpUrl? {
+        if (location.isNullOrBlank()) return null
+        val resolved = currentUrl.resolve(location) ?: return null
+        return if (isAllowedBlobUrl(resolved, relayClient)) resolved else null
+    }
+
+    internal fun isAllowedBlobUrl(
+        url: HttpUrl,
+        relayClient: RelayClient,
+    ): Boolean {
+        val hostUrl = hostOnlyUrl(url)
+        val isHttps = url.scheme == "https"
+        val isBlockedOnion = relayClient.isOnionUrl(hostUrl) && !relayClient.shouldUseProxyFor(hostUrl)
+        return isHttps && !relayClient.isPrivateIp(hostUrl) && !isBlockedOnion
+    }
+
+    private fun hostOnlyUrl(url: HttpUrl): String {
+        val host = if (url.host.contains(':')) "[${url.host}]" else url.host
+        return "${url.scheme}://$host"
+    }
+
+    internal fun publicOnlyDns(
+        relayClient: RelayClient,
+        delegate: Dns = Dns.SYSTEM,
+    ): Dns = Dns { hostname ->
+        val addresses = delegate.lookup(hostname)
+        if (addresses.any { isPrivateResolvedAddress(it, relayClient) }) {
+            throw UnknownHostException("Blocked private address for $hostname")
+        }
+        addresses
+    }
+
+    internal fun isPrivateResolvedAddress(
+        address: InetAddress,
+        relayClient: RelayClient,
+    ): Boolean {
+        if (address.isMulticastAddress) return true
+        val hostAddress = address.hostAddress?.substringBefore('%') ?: return true
+        val bracketed = if (address is Inet6Address) "[$hostAddress]" else hostAddress
+        return relayClient.isPrivateIp("https://$bracketed")
     }
 
     internal suspend fun <T> executeCancellable(
