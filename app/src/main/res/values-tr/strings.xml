@@ -98,7 +98,13 @@
     <string name="no_lists_found">Bu hesap için liste bulunamadı</string>
     <string name="import_lists_error">Listeler getirilemedi. İmzalayıcı uygulamanın kullanılabilir olduğundan emin olun.</string>
     <string name="add_selected">Seçilenleri ekle (%1$d)</string>
-    <string name="select_lists_hint">Genişletmek ve pubkey seçmek için bir listeye dokunun</string>
+    <string name="select_lists_hint">Tüm listeyi seçin veya genişletip pubkey seçmek için dokunun</string>
+    <string name="select_all_in_list">%1$s içindeki tümünü seç</string>
+    <string name="multi_npub_input_hint">npub, hex veya boşluk, virgül ya da yeni satırla ayrılmış birden fazla anahtar</string>
+    <string name="added_multiple_entries">%1$d öğe eklendi</string>
+    <string name="added_entries_with_invalid">%1$d eklendi (%2$d geçersiz)</string>
+    <string name="already_in_list">Zaten listede</string>
+    <string name="already_in_list_with_invalid">Zaten listede (%1$d geçersiz)</string>
     <string name="close">Kapat</string>
     <string name="allowed_kinds">İzin verilen türler</string>
     <string name="rejected_kinds">Reddedilen türler</string>

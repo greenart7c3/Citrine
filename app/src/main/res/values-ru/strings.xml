@@ -98,7 +98,13 @@
     <string name="no_lists_found">Для этого аккаунта списки не найдены</string>
     <string name="import_lists_error">Не удалось получить списки. Убедитесь, что приложение-подписант доступно.</string>
     <string name="add_selected">Добавить выбранные (%1$d)</string>
-    <string name="select_lists_hint">Нажмите на список, чтобы развернуть его и выбрать публичные ключи</string>
+    <string name="select_lists_hint">Выберите весь список или нажмите, чтобы развернуть его и выбрать публичные ключи</string>
+    <string name="select_all_in_list">Выбрать всё в %1$s</string>
+    <string name="multi_npub_input_hint">npub, hex или несколько через пробел, запятую или перенос строки</string>
+    <string name="added_multiple_entries">Добавлено записей: %1$d</string>
+    <string name="added_entries_with_invalid">Добавлено: %1$d (некорректных: %2$d)</string>
+    <string name="already_in_list">Уже в списке</string>
+    <string name="already_in_list_with_invalid">Уже в списке (некорректных: %1$d)</string>
     <string name="close">Закрыть</string>
     <string name="allowed_kinds">Разрешенные типы</string>
     <string name="rejected_kinds">Отклоняемые типы</string>

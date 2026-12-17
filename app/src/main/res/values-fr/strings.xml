@@ -98,7 +98,13 @@
     <string name="no_lists_found">Aucune liste trouvée pour ce compte</string>
     <string name="import_lists_error">Impossible de récupérer les listes. Assurez-vous que l\'application signataire est disponible.</string>
     <string name="add_selected">Ajouter la sélection (%1$d)</string>
-    <string name="select_lists_hint">Appuyez sur une liste pour la déplier et choisir des clés publiques</string>
+    <string name="select_lists_hint">Sélectionnez une liste entière ou appuyez pour la déplier et choisir des clés publiques</string>
+    <string name="select_all_in_list">Tout sélectionner dans %1$s</string>
+    <string name="multi_npub_input_hint">npub, hex ou plusieurs séparés par un espace, une virgule ou un saut de ligne</string>
+    <string name="added_multiple_entries">%1$d entrées ajoutées</string>
+    <string name="added_entries_with_invalid">%1$d ajoutées (%2$d invalides)</string>
+    <string name="already_in_list">Déjà dans la liste</string>
+    <string name="already_in_list_with_invalid">Déjà dans la liste (%1$d invalides)</string>
     <string name="close">Fermer</string>
     <string name="allowed_kinds">Types autorisés</string>
     <string name="rejected_kinds">Types rejetés</string>

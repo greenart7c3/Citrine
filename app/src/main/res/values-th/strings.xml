@@ -98,7 +98,13 @@
     <string name="no_lists_found">ไม่พบรายการสำหรับบัญชีนี้</string>
     <string name="import_lists_error">ดึงรายการไม่สำเร็จ ตรวจสอบให้แน่ใจว่าแอปลงนามพร้อมใช้งาน</string>
     <string name="add_selected">เพิ่มที่เลือก (%1$d)</string>
-    <string name="select_lists_hint">แตะรายการเพื่อขยายและเลือก pubkey</string>
+    <string name="select_lists_hint">เลือกทั้งรายการหรือแตะเพื่อขยายและเลือก pubkey</string>
+    <string name="select_all_in_list">เลือกทั้งหมดใน %1$s</string>
+    <string name="multi_npub_input_hint">npub, hex หรือหลายรายการคั่นด้วยเว้นวรรค จุลภาค หรือขึ้นบรรทัดใหม่</string>
+    <string name="added_multiple_entries">เพิ่มแล้ว %1$d รายการ</string>
+    <string name="added_entries_with_invalid">เพิ่มแล้ว %1$d รายการ (ไม่ถูกต้อง %2$d)</string>
+    <string name="already_in_list">อยู่ในรายการแล้ว</string>
+    <string name="already_in_list_with_invalid">อยู่ในรายการแล้ว (ไม่ถูกต้อง %1$d)</string>
     <string name="close">ปิด</string>
     <string name="allowed_kinds">ชนิดที่อนุญาต</string>
     <string name="rejected_kinds">ชนิดที่ปฏิเสธ</string>

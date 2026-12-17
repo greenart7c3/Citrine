@@ -1,5 +1,7 @@
 package com.greenart7c3.citrine.ui.settings
 
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -84,5 +86,19 @@ fun SettingsApplyBar(
         ) {
             Text(stringResource(R.string.apply_changes))
         }
+    }
+}
+
+fun showBatchFeedback(context: Context, result: BatchAddResult, invalidMsg: String) {
+    val message = when {
+        !result.hasAnyValid -> invalidMsg
+        result.added > 0 && result.invalid > 0 -> context.getString(R.string.added_entries_with_invalid, result.added, result.invalid)
+        result.added == 0 && result.invalid > 0 -> context.getString(R.string.already_in_list_with_invalid, result.invalid)
+        result.added > 1 -> context.getString(R.string.added_multiple_entries, result.added)
+        result.added == 0 && result.duplicates > 0 -> context.getString(R.string.already_in_list)
+        else -> null
+    }
+    if (message != null) {
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     }
 }

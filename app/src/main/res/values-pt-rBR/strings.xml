@@ -98,7 +98,13 @@
     <string name="no_lists_found">Nenhuma lista encontrada para esta conta</string>
     <string name="import_lists_error">Falha ao buscar as listas. Verifique se o aplicativo assinador está disponível.</string>
     <string name="add_selected">Adicionar selecionados (%1$d)</string>
-    <string name="select_lists_hint">Toque em uma lista para expandir e escolher chaves públicas</string>
+    <string name="select_lists_hint">Selecione uma lista inteira ou toque para expandir e escolher chaves públicas</string>
+    <string name="select_all_in_list">Selecionar tudo em %1$s</string>
+    <string name="multi_npub_input_hint">npub, hex ou vários separados por espaço, vírgula ou quebra de linha</string>
+    <string name="added_multiple_entries">%1$d entradas adicionadas</string>
+    <string name="added_entries_with_invalid">%1$d adicionadas (%2$d inválidas)</string>
+    <string name="already_in_list">Já está na lista</string>
+    <string name="already_in_list_with_invalid">Já está na lista (%1$d inválidas)</string>
     <string name="close">Fechar</string>
     <string name="allowed_kinds">Tipos permitidos</string>
     <string name="rejected_kinds">Tipos rejeitados</string>

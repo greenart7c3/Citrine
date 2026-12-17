@@ -83,14 +83,14 @@ fun AggregatorSettingsScreen(
                 aggregatorKindItems(
                     kinds = viewModel.aggregatorKinds,
                     paste = paste,
-                    onInvalid = { Toast.makeText(context, invalidKindMsg, Toast.LENGTH_SHORT).show() },
+                    onBatchResult = { showBatchFeedback(context, it, invalidKindMsg) },
                 )
                 aggregatorRelayItems(
                     extraRelays = viewModel.extraRelays,
                     sourceRelays = viewModel.sourceRelays,
                     indexerRelays = viewModel.indexerRelays,
                     paste = paste,
-                    onInvalid = { Toast.makeText(context, invalidRelayMsg, Toast.LENGTH_SHORT).show() },
+                    onBatchResult = { showBatchFeedback(context, it, invalidRelayMsg) },
                 )
             }
 
@@ -231,14 +231,14 @@ private fun LazyListScope.aggregatorNetworkItems(
 private fun LazyListScope.aggregatorKindItems(
     kinds: EditableSet<Int>,
     paste: (onText: (String) -> Unit) -> Unit,
-    onInvalid: () -> Unit,
+    onBatchResult: (BatchAddResult) -> Unit,
 ) {
     item {
         PubkeyInputRow(
             value = kinds.input,
             onValueChange = { kinds.input = it },
-            onPaste = { paste { if (!kinds.paste(it)) onInvalid() } },
-            onAdd = { if (!kinds.add()) onInvalid() },
+            onPaste = { paste { onBatchResult(kinds.paste(it)) } },
+            onAdd = { onBatchResult(kinds.add()) },
         )
     }
     item {
@@ -264,14 +264,14 @@ private fun LazyListScope.aggregatorRelayItems(
     sourceRelays: EditableSet<String>,
     indexerRelays: EditableSet<String>,
     paste: (onText: (String) -> Unit) -> Unit,
-    onInvalid: () -> Unit,
+    onBatchResult: (BatchAddResult) -> Unit,
 ) {
     relayListItems(
         title = R.string.relay_aggregator_extra_relays,
         description = R.string.relay_aggregator_extra_relays_description,
         relays = extraRelays,
         paste = paste,
-        onInvalid = onInvalid,
+        onBatchResult = onBatchResult,
         emptyHint = R.string.relay_aggregator_extra_relays_hint,
     )
     relayListItems(
@@ -279,7 +279,7 @@ private fun LazyListScope.aggregatorRelayItems(
         description = R.string.relay_aggregator_source_relays_description,
         relays = sourceRelays,
         paste = paste,
-        onInvalid = onInvalid,
+        onBatchResult = onBatchResult,
         defaults = Settings.DEFAULT_AGGREGATOR_SOURCE_RELAYS,
     )
     relayListItems(
@@ -287,7 +287,7 @@ private fun LazyListScope.aggregatorRelayItems(
         description = R.string.relay_aggregator_indexer_relays_description,
         relays = indexerRelays,
         paste = paste,
-        onInvalid = onInvalid,
+        onBatchResult = onBatchResult,
         defaults = Settings.DEFAULT_NIP65_INDEXER_RELAYS,
     )
 }
@@ -297,7 +297,7 @@ private fun LazyListScope.relayListItems(
     @StringRes description: Int,
     relays: EditableSet<String>,
     paste: (onText: (String) -> Unit) -> Unit,
-    onInvalid: () -> Unit,
+    onBatchResult: (BatchAddResult) -> Unit,
     defaults: Set<String>? = null,
     @StringRes emptyHint: Int? = null,
 ) {
@@ -321,7 +321,7 @@ private fun LazyListScope.relayListItems(
             value = relays.input,
             onValueChange = { relays.input = it },
             onPaste = { paste { relays.input = TextFieldValue(it) } },
-            onAdd = { if (!relays.add()) onInvalid() },
+            onAdd = { onBatchResult(relays.add()) },
         )
     }
     if (defaults != null) {

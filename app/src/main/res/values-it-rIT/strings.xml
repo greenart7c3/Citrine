@@ -98,7 +98,13 @@
     <string name="no_lists_found">Nessuna lista trovata per questo account</string>
     <string name="import_lists_error">Impossibile recuperare le liste. Assicurati che l\'app di firma sia disponibile.</string>
     <string name="add_selected">Aggiungi selezionati (%1$d)</string>
-    <string name="select_lists_hint">Tocca una lista per espanderla e scegliere le chiavi pubbliche</string>
+    <string name="select_lists_hint">Seleziona un\'intera lista o tocca per espanderla e scegliere le chiavi pubbliche</string>
+    <string name="select_all_in_list">Seleziona tutto in %1$s</string>
+    <string name="multi_npub_input_hint">npub, hex o più chiavi separate da spazio, virgola o a capo</string>
+    <string name="added_multiple_entries">Aggiunte %1$d voci</string>
+    <string name="added_entries_with_invalid">Aggiunte %1$d (%2$d non valide)</string>
+    <string name="already_in_list">Già nella lista</string>
+    <string name="already_in_list_with_invalid">Già nella lista (%1$d non valide)</string>
     <string name="close">Chiudi</string>
     <string name="allowed_kinds">Tipi consentiti</string>
     <string name="rejected_kinds">Tipi rifiutati</string>

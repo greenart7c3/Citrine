@@ -98,7 +98,13 @@
     <string name="no_lists_found">Không tìm thấy danh sách nào cho tài khoản này</string>
     <string name="import_lists_error">Không thể lấy danh sách. Hãy đảm bảo ứng dụng ký khả dụng.</string>
     <string name="add_selected">Thêm mục đã chọn (%1$d)</string>
-    <string name="select_lists_hint">Chạm vào danh sách để mở rộng và chọn pubkey</string>
+    <string name="select_lists_hint">Chọn cả danh sách hoặc chạm để mở rộng và chọn pubkey</string>
+    <string name="select_all_in_list">Chọn tất cả trong %1$s</string>
+    <string name="multi_npub_input_hint">npub, hex hoặc nhiều khóa cách nhau bằng dấu cách, dấu phẩy hoặc xuống dòng</string>
+    <string name="added_multiple_entries">Đã thêm %1$d mục</string>
+    <string name="added_entries_with_invalid">Đã thêm %1$d (%2$d không hợp lệ)</string>
+    <string name="already_in_list">Đã có trong danh sách</string>
+    <string name="already_in_list_with_invalid">Đã có trong danh sách (%1$d không hợp lệ)</string>
     <string name="close">Đóng</string>
     <string name="allowed_kinds">Loại được phép</string>
     <string name="rejected_kinds">Loại bị từ chối</string>

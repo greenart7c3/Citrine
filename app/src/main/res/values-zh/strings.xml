@@ -98,7 +98,13 @@
     <string name="no_lists_found">未找到该账户的列表</string>
     <string name="import_lists_error">获取列表失败。请确保签名器应用可用。</string>
     <string name="add_selected">添加所选（%1$d）</string>
-    <string name="select_lists_hint">点击列表以展开并选择公钥</string>
+    <string name="select_lists_hint">选择整个列表，或点击展开以选择单个公钥</string>
+    <string name="select_all_in_list">全选 %1$s</string>
+    <string name="multi_npub_input_hint">输入 npub、hex，或用空格、逗号、换行分隔多个密钥</string>
+    <string name="added_multiple_entries">已添加 %1$d 项</string>
+    <string name="added_entries_with_invalid">已添加 %1$d 项（%2$d 项无效）</string>
+    <string name="already_in_list">已在列表中</string>
+    <string name="already_in_list_with_invalid">已在列表中（%1$d 项无效）</string>
     <string name="close">关闭</string>
     <string name="allowed_kinds">允许的事件类型</string>
     <string name="rejected_kinds">拒绝的事件类型</string>

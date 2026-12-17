@@ -98,7 +98,13 @@
     <string name="no_lists_found">このアカウントのリストが見つかりません</string>
     <string name="import_lists_error">リストの取得に失敗しました。署名アプリが利用可能か確認してください。</string>
     <string name="add_selected">選択項目を追加（%1$d）</string>
-    <string name="select_lists_hint">リストをタップして展開し、公開鍵を選択してください</string>
+    <string name="select_lists_hint">リスト全体を選択するか、タップして展開し公開鍵を個別に選択してください</string>
+    <string name="select_all_in_list">%1$s をすべて選択</string>
+    <string name="multi_npub_input_hint">npub、hex、またはスペース・カンマ・改行区切りで複数入力</string>
+    <string name="added_multiple_entries">%1$d件を追加しました</string>
+    <string name="added_entries_with_invalid">%1$d件を追加しました（無効 %2$d件）</string>
+    <string name="already_in_list">すでにリストにあります</string>
+    <string name="already_in_list_with_invalid">すでにリストにあります（無効 %1$d件）</string>
     <string name="close">閉じる</string>
     <string name="allowed_kinds">許可する種類</string>
     <string name="rejected_kinds">拒否する種類</string>

@@ -46,6 +46,8 @@ private enum class ImportTarget { SIGNED_BY, REFERS_TO }
 
 private data class ImportSession(val pubkey: String, val packageName: String)
 
+private const val MULTI_INPUT_MAX_LINES = 4
+
 @Composable
 fun AccessControlSettingsScreen(
     onApplyChanges: () -> Unit,
@@ -74,8 +76,8 @@ fun AccessControlSettingsScreen(
                     allowedKinds = viewModel.allowedKinds,
                     rejectedKinds = viewModel.rejectedKinds,
                     paste = paste,
-                    onInvalidKey = { Toast.makeText(context, invalidKeyMsg, Toast.LENGTH_SHORT).show() },
-                    onInvalidKind = { Toast.makeText(context, invalidKindMsg, Toast.LENGTH_SHORT).show() },
+                    onKeyBatchResult = { showBatchFeedback(context, it, invalidKeyMsg) },
+                    onKindBatchResult = { showBatchFeedback(context, it, invalidKindMsg) },
                     onImport = { target ->
                         importTarget = target
                         loginForImport()
@@ -177,25 +179,27 @@ private fun LazyListScope.accessControlItems(
     allowedKinds: EditableSet<Int>,
     rejectedKinds: EditableSet<Int>,
     paste: (onText: (String) -> Unit) -> Unit,
-    onInvalidKey: () -> Unit,
-    onInvalidKind: () -> Unit,
+    onKeyBatchResult: (BatchAddResult) -> Unit,
+    onKindBatchResult: (BatchAddResult) -> Unit,
     onImport: (ImportTarget) -> Unit,
 ) {
     editableSetItems(
         header = R.string.accept_events_signed_by,
         emptyHint = R.string.allow_all_pubkeys_hint,
+        inputPlaceholder = R.string.multi_npub_input_hint,
         set = allowedPubKeys,
         paste = paste,
-        onInvalid = onInvalidKey,
+        onBatchResult = onKeyBatchResult,
         label = { it.toShortenHex() },
         onImport = { onImport(ImportTarget.SIGNED_BY) },
     )
     editableSetItems(
         header = R.string.accept_events_that_refer_to,
         emptyHint = R.string.allow_all_tagged_pubkeys_hint,
+        inputPlaceholder = R.string.multi_npub_input_hint,
         set = allowedTaggedPubKeys,
         paste = paste,
-        onInvalid = onInvalidKey,
+        onBatchResult = onKeyBatchResult,
         label = { it.toShortenHex() },
         onImport = { onImport(ImportTarget.REFERS_TO) },
     )
@@ -204,7 +208,7 @@ private fun LazyListScope.accessControlItems(
         emptyHint = R.string.allow_all_kinds_hint,
         set = allowedKinds,
         paste = paste,
-        onInvalid = onInvalidKind,
+        onBatchResult = onKindBatchResult,
         label = { it.toString() },
     )
     editableSetItems(
@@ -212,7 +216,7 @@ private fun LazyListScope.accessControlItems(
         emptyHint = R.string.reject_no_kinds_hint,
         set = rejectedKinds,
         paste = paste,
-        onInvalid = onInvalidKind,
+        onBatchResult = onKindBatchResult,
         label = { it.toString() },
     )
 }
@@ -222,8 +226,9 @@ private fun <T> LazyListScope.editableSetItems(
     @StringRes emptyHint: Int,
     set: EditableSet<T>,
     paste: (onText: (String) -> Unit) -> Unit,
-    onInvalid: () -> Unit,
+    onBatchResult: (BatchAddResult) -> Unit,
     label: (T) -> String,
+    @StringRes inputPlaceholder: Int? = null,
     onImport: (() -> Unit)? = null,
 ) {
     stickyHeader {
@@ -233,8 +238,10 @@ private fun <T> LazyListScope.editableSetItems(
         PubkeyInputRow(
             value = set.input,
             onValueChange = { set.input = it },
-            onPaste = { paste { if (!set.paste(it)) onInvalid() } },
-            onAdd = { if (!set.add()) onInvalid() },
+            onPaste = { paste { onBatchResult(set.paste(it)) } },
+            onAdd = { onBatchResult(set.add()) },
+            placeholder = inputPlaceholder?.let { stringResource(it) } ?: "",
+            maxLines = MULTI_INPUT_MAX_LINES,
         )
     }
     if (onImport != null) {

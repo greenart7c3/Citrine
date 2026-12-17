@@ -97,7 +97,13 @@
     <string name="no_lists_found">No lists found for this account</string>
     <string name="import_lists_error">Failed to fetch lists. Make sure the signer app is available.</string>
     <string name="add_selected">Add selected (%1$d)</string>
-    <string name="select_lists_hint">Tap a list to expand and pick pubkeys</string>
+    <string name="select_lists_hint">Select a whole list or tap to expand and pick pubkeys</string>
+    <string name="select_all_in_list">Select all in %1$s</string>
+    <string name="multi_npub_input_hint">npub, hex, or multiple separated by space, comma, or newline</string>
+    <string name="added_multiple_entries">Added %1$d entries</string>
+    <string name="added_entries_with_invalid">Added %1$d (%2$d invalid)</string>
+    <string name="already_in_list">Already in list</string>
+    <string name="already_in_list_with_invalid">Already in list (%1$d invalid)</string>
     <string name="close">Close</string>
     <string name="allowed_kinds">Allowed kinds</string>
     <string name="rejected_kinds">Rejected kinds</string>

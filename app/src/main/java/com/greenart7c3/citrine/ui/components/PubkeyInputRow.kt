@@ -29,6 +29,8 @@ fun PubkeyInputRow(
     onAdd: () -> Unit,
     modifier: Modifier = Modifier,
     label: String = "",
+    placeholder: String = "",
+    maxLines: Int = 1,
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -38,7 +40,18 @@ fun PubkeyInputRow(
             modifier = Modifier.fillMaxWidth(0.9f),
             value = value,
             label = if (label.isNotEmpty()) {
-                { Text(label) }
+                {
+                    Text(
+                        text = label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                null
+            },
+            placeholder = if (placeholder.isNotEmpty()) {
+                { Text(placeholder) }
             } else {
                 null
             },
@@ -51,7 +64,8 @@ fun PubkeyInputRow(
                     )
                 }
             },
-            singleLine = true,
+            singleLine = maxLines == 1,
+            maxLines = maxLines,
         )
         IconButton(onClick = onAdd) {
             Icon(

@@ -98,7 +98,13 @@
     <string name="no_lists_found">Tidak ada daftar untuk akun ini</string>
     <string name="import_lists_error">Gagal mengambil daftar. Pastikan aplikasi penanda tangan tersedia.</string>
     <string name="add_selected">Tambahkan yang dipilih (%1$d)</string>
-    <string name="select_lists_hint">Ketuk daftar untuk membukanya dan memilih pubkey</string>
+    <string name="select_lists_hint">Pilih seluruh daftar atau ketuk untuk membukanya dan memilih pubkey</string>
+    <string name="select_all_in_list">Pilih semua di %1$s</string>
+    <string name="multi_npub_input_hint">npub, hex, atau beberapa dipisahkan spasi, koma, atau baris baru</string>
+    <string name="added_multiple_entries">%1$d entri ditambahkan</string>
+    <string name="added_entries_with_invalid">%1$d ditambahkan (%2$d tidak valid)</string>
+    <string name="already_in_list">Sudah ada di daftar</string>
+    <string name="already_in_list_with_invalid">Sudah ada di daftar (%1$d tidak valid)</string>
     <string name="close">Tutup</string>
     <string name="allowed_kinds">Jenis yang diizinkan</string>
     <string name="rejected_kinds">Jenis yang ditolak</string>

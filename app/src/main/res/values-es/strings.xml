@@ -98,7 +98,13 @@
     <string name="no_lists_found">No se encontraron listas para esta cuenta</string>
     <string name="import_lists_error">No se pudieron obtener las listas. Asegúrese de que la aplicación firmante esté disponible.</string>
     <string name="add_selected">Añadir seleccionados (%1$d)</string>
-    <string name="select_lists_hint">Toque una lista para expandirla y elegir llaves públicas</string>
+    <string name="select_lists_hint">Seleccione una lista completa o toque para expandirla y elegir llaves públicas</string>
+    <string name="select_all_in_list">Seleccionar todo en %1$s</string>
+    <string name="multi_npub_input_hint">npub, hex o varios separados por espacio, coma o salto de línea</string>
+    <string name="added_multiple_entries">Se añadieron %1$d entradas</string>
+    <string name="added_entries_with_invalid">Se añadieron %1$d (%2$d no válidas)</string>
+    <string name="already_in_list">Ya está en la lista</string>
+    <string name="already_in_list_with_invalid">Ya está en la lista (%1$d no válidas)</string>
     <string name="close">Cerrar</string>
     <string name="allowed_kinds">Tipos permitidos</string>
     <string name="rejected_kinds">Tipos rechazados</string>

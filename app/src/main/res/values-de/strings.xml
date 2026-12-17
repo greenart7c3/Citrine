@@ -98,7 +98,13 @@
     <string name="no_lists_found">Keine Listen für dieses Konto gefunden</string>
     <string name="import_lists_error">Listen konnten nicht abgerufen werden. Stelle sicher, dass die Signier-App verfügbar ist.</string>
     <string name="add_selected">Auswahl hinzufügen (%1$d)</string>
-    <string name="select_lists_hint">Tippe auf eine Liste, um sie aufzuklappen und Pubkeys auszuwählen</string>
+    <string name="select_lists_hint">Wähle eine ganze Liste aus oder tippe, um sie aufzuklappen und Pubkeys auszuwählen</string>
+    <string name="select_all_in_list">Alle in %1$s auswählen</string>
+    <string name="multi_npub_input_hint">npub, Hex oder mehrere getrennt durch Leerzeichen, Komma oder Zeilenumbruch</string>
+    <string name="added_multiple_entries">%1$d Einträge hinzugefügt</string>
+    <string name="added_entries_with_invalid">%1$d hinzugefügt (%2$d ungültig)</string>
+    <string name="already_in_list">Bereits in der Liste</string>
+    <string name="already_in_list_with_invalid">Bereits in der Liste (%1$d ungültig)</string>
     <string name="close">Schließen</string>
     <string name="allowed_kinds">Erlaubte Kinds</string>
     <string name="rejected_kinds">Abgelehnte Kinds</string>

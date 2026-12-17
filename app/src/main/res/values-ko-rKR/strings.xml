@@ -98,7 +98,13 @@
     <string name="no_lists_found">이 계정의 목록을 찾을 수 없습니다</string>
     <string name="import_lists_error">목록을 가져오지 못했습니다. 서명 앱을 사용할 수 있는지 확인하세요.</string>
     <string name="add_selected">선택 항목 추가(%1$d)</string>
-    <string name="select_lists_hint">목록을 탭하여 펼치고 공개키를 선택하세요</string>
+    <string name="select_lists_hint">목록 전체를 선택하거나 탭하여 펼친 뒤 공개키를 선택하세요</string>
+    <string name="select_all_in_list">%1$s 전체 선택</string>
+    <string name="multi_npub_input_hint">npub, hex 또는 공백, 쉼표, 줄바꿈으로 구분된 여러 키</string>
+    <string name="added_multiple_entries">%1$d개 항목 추가됨</string>
+    <string name="added_entries_with_invalid">%1$d개 추가됨 (%2$d개 잘못됨)</string>
+    <string name="already_in_list">이미 목록에 있음</string>
+    <string name="already_in_list_with_invalid">이미 목록에 있음 (%1$d개 잘못됨)</string>
     <string name="close">닫기</string>
     <string name="allowed_kinds">허용된 종류</string>
     <string name="rejected_kinds">거부된 종류</string>
