@@ -22,7 +22,6 @@ import com.greenart7c3.citrine.service.RelayIdentity
 import com.greenart7c3.citrine.service.TorManager
 import com.greenart7c3.citrine.service.crashreports.CrashReportCache
 import com.greenart7c3.citrine.service.crashreports.CrashReportSender
-import com.greenart7c3.citrine.service.crashreports.ExitReasons
 import com.greenart7c3.citrine.service.crashreports.ReportAssembler
 import com.greenart7c3.citrine.service.crashreports.UnexpectedCrashSaver
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -31,7 +30,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
-import kotlinx.coroutines.launch
 
 class Citrine : Application() {
     val crashReportCache: CrashReportCache by lazy { CrashReportCache(this.applicationContext) }
@@ -69,23 +67,11 @@ class Citrine : Application() {
         Thread.setDefaultUncaughtExceptionHandler(UnexpectedCrashSaver(crashReportCache))
         SingletonImageLoader.setSafe(ImageLoaderFactory(relayClient))
 
-        recordWhyThePreviousProcessDied()
-
         relayClient.client.connect()
 
         LocalPreferences.loadSettingsFromEncryptedStorage(this)
         if (Settings.listenToPokeyBroadcasts) {
             pokeyListener.register()
-        }
-    }
-
-    private fun recordWhyThePreviousProcessDied() {
-        applicationScope.launch(Dispatchers.IO) {
-            try {
-                ExitReasons.detect(this@Citrine)
-            } catch (e: Exception) {
-                Log.e(TAG, "Could not read previous exit reasons", e)
-            }
         }
     }
 

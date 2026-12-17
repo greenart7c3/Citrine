@@ -113,7 +113,7 @@ class CrashReportCache(
 
         /**
          * Keeps stack.trace bounded in memory/disk and comfortably under NIP-44's 65,535-byte
-         * double-wrapped NIP-17 plaintext limit (with headroom for ExitReasons text):
+         * double-wrapped NIP-17 plaintext limit:
          * https://github.com/nostr-protocol/nips/blob/master/44.md
          */
         internal const val MAX_CACHE_CHARS = 32_000

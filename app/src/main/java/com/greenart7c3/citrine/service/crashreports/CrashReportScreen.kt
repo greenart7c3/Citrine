@@ -76,10 +76,8 @@ import kotlinx.coroutines.withContext
  * Full-screen report review: the user sees and can trim what is sent, then either signs it with
  * Amber (the developer can reply to their npub) or sends it from a throwaway key.
  *
- * ANRs and native crashes never reach the uncaught-exception handler, so the report also carries
- * the process exit records from [ExitReasons], detected here too so the screen does not race ahead
- * of Citrine.onCreate()'s background detection. The cached crash file is deleted once loaded, so
- * after a failed send the screen keeps the only copy and stays open.
+ * The cached crash file is deleted once loaded, so after a failed send the screen keeps the only
+ * copy and stays open.
  *
  * With Amber, one prompt grants the whole NIP-17 build (the chat message, the seal and the NIP-44
  * encryption of both). A foreground launcher is still registered for users who did not tick
@@ -88,7 +86,6 @@ import kotlinx.coroutines.withContext
 @Composable
 fun CrashReportScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val appContext = context.applicationContext
     val appScope = LocalAppScope.current
     val crashReportCache = LocalCrashReportCache.current
     val sentMsg = stringResource(R.string.crash_report_sent)
@@ -100,20 +97,11 @@ fun CrashReportScreen(modifier: Modifier = Modifier) {
     var signerHoldingAmberResponseLauncher by remember { mutableStateOf<NostrSignerExternal?>(null) }
 
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            val joined = loadReport(crashReportCache, appContext)
-            if (joined.isNotBlank()) {
-                withContext(Dispatchers.Main) {
-                    reportText = joined
-                    showScreen = true
-                }
-            }
+        val loaded = crashReportCache.loadAndDelete()
+        if (!loaded.isNullOrBlank()) {
+            reportText = loaded
+            showScreen = true
         }
-    }
-
-    fun forgetReport() {
-        ExitReasons.clearPending(appContext)
-        showScreen = false
     }
 
     fun sendReport(with: NostrSigner) {
@@ -124,7 +112,7 @@ fun CrashReportScreen(modifier: Modifier = Modifier) {
             withContext(Dispatchers.Main) {
                 sending = false
                 Toast.makeText(context, if (sent) sentMsg else failedMsg, Toast.LENGTH_LONG).show()
-                if (sent) forgetReport()
+                if (sent) showScreen = false
             }
         }
     }
@@ -139,7 +127,7 @@ fun CrashReportScreen(modifier: Modifier = Modifier) {
 
     if (!showScreen) return
 
-    BackHandler(enabled = !sending) { forgetReport() }
+    BackHandler(enabled = !sending) { showScreen = false }
 
     CrashReportContent(
         reportText = reportText,
@@ -147,7 +135,7 @@ fun CrashReportScreen(modifier: Modifier = Modifier) {
         sending = sending,
         onSignWithAmber = signWithAmber,
         onSendAnonymously = { sendReport(CrashReportSender.anonymousSigner()) },
-        onCancel = { forgetReport() },
+        onCancel = { showScreen = false },
         modifier = modifier,
     )
 }
@@ -211,14 +199,6 @@ private fun rememberAmberSignIn(
             Toast.makeText(context, noExternalSignerMsg, Toast.LENGTH_LONG).show()
         }
     }
-}
-
-private suspend fun loadReport(crashReportCache: CrashReportCache, appContext: Context): String {
-    val stack = crashReportCache.loadAndDelete()
-    ExitReasons.detect(appContext)
-    val exits = ExitReasons.pending(appContext)
-    return listOfNotNull(stack?.takeIf { it.isNotBlank() }, exits?.takeIf { it.isNotBlank() })
-        .joinToString("\n\n")
 }
 
 private fun amberSigner(data: Intent?, appContext: Context): NostrSignerExternal? {
