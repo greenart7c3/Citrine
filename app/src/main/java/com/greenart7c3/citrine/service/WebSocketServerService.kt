@@ -25,6 +25,7 @@ import com.greenart7c3.citrine.MainActivity
 import com.greenart7c3.citrine.R
 import com.greenart7c3.citrine.citrine
 import com.greenart7c3.citrine.database.AppDatabase
+import com.greenart7c3.citrine.database.HistoryDatabase
 import com.greenart7c3.citrine.database.TagDeduplicator
 import com.greenart7c3.citrine.logs.Log
 import com.greenart7c3.citrine.logs.LogDatabase
@@ -51,7 +52,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private const val NOTIFICATION_THROTTLE_MS = 30_000L
 private const val MAINTENANCE_INTERVAL_MS = 15L * 60 * 1000
-private const val AGE_RETENTION_INTERVAL_MS = 60L * 60 * 1000
 private const val LOG_TRIM_INTERVAL_MS = 6L * 60 * 60 * 1000
 private const val ONE_WEEK_MILLIS = 7L * 24 * 60 * 60 * 1000
 private const val ONE_DAY_SECONDS = 24L * 60 * 60
@@ -67,6 +67,7 @@ const val NSITE_UPDATE_NOTIFICATION_ID = 4
 
 class WebSocketServerService : Service() {
     private val scope by lazy { CoroutineScope(Dispatchers.IO + SupervisorJob() + citrine.exceptionHandler) }
+    private val maintenanceCoordinator by lazy { MaintenanceCoordinator(citrine.applicationScope, citrine.eventCleanup) }
     private val binder = LocalBinder()
     private var timer: Timer? = null
 
@@ -77,8 +78,6 @@ class WebSocketServerService : Service() {
     private var lastForegroundSignature: String? = null
 
     @Volatile private var lastBackupProgressText: String? = null
-
-    @Volatile private var lastAgeRetentionMs: Long = 0L
 
     @Volatile private var lastLogTrimMs: Long = 0L
     inner class LocalBinder : Binder()
@@ -137,18 +136,19 @@ class WebSocketServerService : Service() {
             }
         }
 
-        if (!Citrine.isImportingEvents) {
-            scheduleEventCleanup(database, nowMs)
-        }
+        val app = citrine
+        maintenanceCoordinator.scheduleCleanupAndBackup(
+            database = database,
+            historyDatabaseProvider = { HistoryDatabase.getDatabase(app) },
+            nowMs = nowMs,
+            isAutoBackupDue = ::isAutoBackupDue,
+            isBackupIdle = ::isBackupIdle,
+            startAutoBackup = ::startAutoBackup,
+        )
 
         if (lastLogTrimMs == 0L || (nowMs - lastLogTrimMs) >= LOG_TRIM_INTERVAL_MS) {
             lastLogTrimMs = nowMs
             scheduleLogTrim()
-        }
-
-        val oneWeekAgo = TimeUtils.oneWeekAgo()
-        if (isAutoBackupDue(oneWeekAgo)) {
-            startAutoBackup(database)
         }
 
         if (!Citrine.isImportingEvents && Settings.nsites.isNotEmpty()) {
@@ -170,16 +170,6 @@ class WebSocketServerService : Service() {
 
     private fun isAutoBackupDue(oneWeekAgo: Long): Boolean = Settings.autoBackup && Settings.autoBackupFolder.isNotBlank() && Settings.lastBackup < oneWeekAgo && !Citrine.isImportingEvents
 
-    private fun scheduleEventCleanup(database: AppDatabase, nowMs: Long) {
-        val runAgeRetention = lastAgeRetentionMs == 0L || (nowMs - lastAgeRetentionMs) >= AGE_RETENTION_INTERVAL_MS
-        if (runAgeRetention) {
-            lastAgeRetentionMs = nowMs
-        }
-        citrine.applicationScope.launch {
-            citrine.eventCleanup.eventsToDelete(database, runAgeRetention = runAgeRetention)
-        }
-    }
-
     private fun scheduleLogTrim() {
         citrine.applicationScope.launch {
             try {
@@ -194,7 +184,7 @@ class WebSocketServerService : Service() {
     }
 
     private fun startAutoBackup(database: AppDatabase) {
-        Citrine.isImportingEvents = true
+        if (Citrine.isImportingEvents || !isBackupIdle()) return
         try {
             val folder = DocumentFile.fromTreeUri(this@WebSocketServerService, Settings.autoBackupFolder.toUri())
             folder?.let {
@@ -203,7 +193,6 @@ class WebSocketServerService : Service() {
                 Settings.lastBackup = TimeUtils.now()
                 LocalPreferences.saveSettingsToEncryptedStorage(Settings, citrine)
 
-                Citrine.job?.cancel()
                 Citrine.job = citrine.applicationScope.launch(Dispatchers.IO) {
                     ExportDatabaseUtils.exportDatabase(
                         database = database,
@@ -214,9 +203,7 @@ class WebSocketServerService : Service() {
                     )
                 }
             }
-            Citrine.isImportingEvents = false
         } catch (e: Exception) {
-            Citrine.isImportingEvents = false
             if (e is CancellationException) throw e
             Log.e(Citrine.TAG, "Error backing up database", e)
         }

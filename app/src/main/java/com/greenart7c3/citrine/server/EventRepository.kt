@@ -123,7 +123,7 @@ object EventRepository {
         }
 
         private fun appendNotExpiredUnderNip40() {
-            appendWhere("(EventEntity.expiresAt IS NULL OR EventEntity.expiresAt >= ?)")
+            appendWhere("(EventEntity.expiresAt IS NULL OR EventEntity.expiresAt > ?)")
             params.add(TimeUtils.now())
         }
 

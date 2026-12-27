@@ -178,9 +178,9 @@ interface EventLookupDao {
     @Transaction
     suspend fun getByIds(ids: List<String>): List<EventWithTags>
 
-    @Query("SELECT * FROM EventEntity WHERE pubkey = :pubkey and kind = 3 ORDER BY createdAt DESC, id ASC")
+    @Query("SELECT * FROM EventEntity WHERE pubkey = :pubkey and kind = 3 AND (expiresAt IS NULL OR expiresAt > :now) ORDER BY createdAt DESC, id ASC")
     @Transaction
-    suspend fun getContactLists(pubkey: String): List<EventWithTags>
+    suspend fun getContactLists(pubkey: String, now: Long): List<EventWithTags>
 
     @Query("SELECT * FROM EventEntity WHERE pubkey = :pubkey and kind = 3 ORDER BY createdAt DESC, id ASC LIMIT 1")
     @Transaction
@@ -508,7 +508,7 @@ interface EventCleanupDao : EventDeleteDao {
         }
     }
 
-    @Query("SELECT EventEntity.id FROM EventEntity EventEntity WHERE EventEntity.expiresAt IS NOT NULL AND EventEntity.expiresAt < :now")
+    @Query("SELECT EventEntity.id FROM EventEntity EventEntity WHERE EventEntity.expiresAt IS NOT NULL AND EventEntity.expiresAt <= :now")
     @Transaction
     suspend fun countEventsWithExpirations(now: Long): List<String>
 

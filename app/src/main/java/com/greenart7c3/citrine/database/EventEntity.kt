@@ -11,6 +11,7 @@ import androidx.room.TypeConverter
 import com.fasterxml.jackson.module.kotlin.readValue
 import com.greenart7c3.citrine.json.JacksonMapper
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip40Expiration.expiration
 import com.vitorpamplona.quartz.utils.EventFactory
 
 @Entity(
@@ -139,11 +140,6 @@ fun TagEntity.toTags(): Array<String> = listOfNotNull(
 ).plus(col4Plus).toTypedArray()
 
 fun Event.toEventWithTags(): EventWithTags {
-    val expiresAt = tags
-        .firstOrNull { it.getOrNull(0) == "expiration" }
-        ?.getOrNull(1)
-        ?.toLongOrNull()
-
     val dbEvent = EventEntity(
         id = id,
         pubkey = pubKey,
@@ -151,7 +147,7 @@ fun Event.toEventWithTags(): EventWithTags {
         kind = kind,
         content = content,
         sig = sig,
-        expiresAt = expiresAt,
+        expiresAt = expiration(),
     )
 
     val dbTags = tags.mapIndexed { index, tag ->

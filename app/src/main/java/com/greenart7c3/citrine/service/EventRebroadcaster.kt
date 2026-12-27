@@ -145,7 +145,7 @@ object EventRebroadcaster {
         until: Long?,
         includePrivateKinds: Boolean,
     ): SimpleSQLiteQuery {
-        val where = StringBuilder("(expiresAt IS NULL OR expiresAt >= ?)")
+        val where = StringBuilder("(expiresAt IS NULL OR expiresAt > ?)")
         val params = mutableListOf<Any>(TimeUtils.now())
 
         if (!authorPubKey.isNullOrBlank()) {

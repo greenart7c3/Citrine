@@ -34,14 +34,14 @@ internal class EventVerifier(
 
         val debugLog = Log.isLoggable(Citrine.TAG, Log.DEBUG)
 
-        return policyRefusal(event, connection, fromAggregator, debugLog)
+        return policyRefusal(event, fromAggregator, debugLog)
             ?: protectionRefusal(event, connection, debugLog)
             ?: deletionRefusal(event, debugLog)
             ?: storedRefusal(event, debugLog)
             ?: VerificationResult.Valid
     }
 
-    private fun policyRefusal(event: Event, connection: Connection?, fromAggregator: Boolean, debugLog: Boolean): VerificationResult? = expiredRefusal(event, connection, debugLog)
+    private fun policyRefusal(event: Event, fromAggregator: Boolean, debugLog: Boolean): VerificationResult? = expiredRefusal(event, debugLog)
         ?: sizeRefusal(event, debugLog)
         ?: kindRefusal(event, debugLog)
         ?: banRefusal(event, debugLog)
@@ -62,8 +62,8 @@ internal class EventVerifier(
         else -> regularStoredRefusal(event, debugLog)
     }
 
-    private fun expiredRefusal(event: Event, connection: Connection?, debugLog: Boolean): VerificationResult? {
-        if (event.isExpired() && connection != null) {
+    private fun expiredRefusal(event: Event, debugLog: Boolean): VerificationResult? {
+        if (event.isExpired()) {
             if (debugLog) Log.d(Citrine.TAG, "event expired ${event.id} ${event.expiration()}")
             return VerificationResult.Expired
         }

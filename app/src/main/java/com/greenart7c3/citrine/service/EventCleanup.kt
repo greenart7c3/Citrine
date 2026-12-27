@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.measureTime
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -68,22 +69,50 @@ class EventCleanup(private val appScope: CoroutineScope) {
         }
     }
 
-    suspend fun eventsToDelete(database: AppDatabase, runAgeRetention: Boolean = true) {
-        if (Citrine.isImportingEvents) return
+    suspend fun eventsToDelete(
+        database: AppDatabase,
+        historyDatabase: AppDatabase? = null,
+        runAgeRetention: Boolean = true,
+    ): Boolean {
+        if (Citrine.isImportingEvents) return false
         val verbose = Log.isLoggable(TAG, Log.DEBUG)
         if (verbose) Log.d(TAG, "entered eventsToDelete")
-        Citrine.job?.join()
-        Citrine.cancelJob()
-        Citrine.job = appScope.launch(Dispatchers.IO) {
-            if (isActive && mayHaveEphemeralEvents) {
-                runCleanupStep("ephemeral") { deleteEphemeral(database, verbose) }
-            }
-            if (isActive) {
-                runCleanupStep("expired") { deleteExpired(database, verbose) }
-            }
-            if (runAgeRetention && Settings.deleteEventsOlderThan != OlderThan.NEVER && isActive) {
-                runCleanupStep("old") { deleteOld(database, verbose) }
-            }
+        if (!awaitActiveJobOrAbort()) return false
+        val cleanupJob = appScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            runCleanupSteps(database, historyDatabase, runAgeRetention, verbose)
+        }
+        Citrine.job = cleanupJob
+        cleanupJob.start()
+        cleanupJob.join()
+        return !cleanupJob.isCancelled
+    }
+
+    private suspend fun awaitActiveJobOrAbort(): Boolean {
+        while (true) {
+            if (Citrine.isImportingEvents) return false
+            val activeJob = Citrine.job
+            if (activeJob == null || activeJob.isCompleted) return true
+            activeJob.join()
+        }
+    }
+
+    private suspend fun CoroutineScope.runCleanupSteps(
+        database: AppDatabase,
+        historyDatabase: AppDatabase?,
+        runAgeRetention: Boolean,
+        verbose: Boolean,
+    ) {
+        if (isActive && mayHaveEphemeralEvents) {
+            runCleanupStep("ephemeral") { deleteEphemeral(database, verbose) }
+        }
+        if (isActive) {
+            runCleanupStep("expired") { deleteExpired(database, verbose) }
+        }
+        if (isActive && historyDatabase != null) {
+            runCleanupStep("expired history") { deleteExpired(historyDatabase, verbose) }
+        }
+        if (runAgeRetention && Settings.deleteEventsOlderThan != OlderThan.NEVER && isActive) {
+            runCleanupStep("old") { deleteOld(database, verbose) }
         }
     }
 
