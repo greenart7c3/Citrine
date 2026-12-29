@@ -32,6 +32,12 @@ jobs:
         with:
           cache-cleanup: never
 
+      - name: Cache Robolectric SDK jars
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-sdk-v1-${{ hashFiles('gradle/libs.versions.toml') }}
+
       - name: Linter (gradle)
         run: ./gradlew ktlintCheck detektAll
 
@@ -39,7 +45,20 @@ jobs:
         run: ./gradlew lint
 
       - name: Test (gradle)
-        run: ./gradlew test
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3; do
+            if ./gradlew test 2>&1 | tee /tmp/gradle-test.log; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ] && grep -Eq "MavenArtifactFetcher|Failed to fetch maven artifact" /tmp/gradle-test.log; then
+              echo "Transient Robolectric Maven artifact fetch failure (attempt $attempt/3); retrying..."
+              find ~/.m2/repository/org/robolectric -name '*.tmp' -delete 2>/dev/null || true
+              sleep $((attempt * 10))
+            else
+              exit 1
+            fi
+          done
 
       - name: Coverage (gradle)
         run: ./gradlew koverXmlReport koverHtmlReport :app:koverVerify
