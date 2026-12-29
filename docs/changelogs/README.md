@@ -4,6 +4,7 @@ Release notes for Citrine, one file per version. The most recent release is list
 
 | Version | Changelog                        |
 | ------- | -------------------------------- |
+| 3.4.2 | [3.4.2.md](3.4.2.md) |
 | 3.4.1 | [3.4.1.md](3.4.1.md) |
 | 3.4.0 | [3.4.0.md](3.4.0.md) |
 | 3.4.0-pre1 | [3.4.0-pre1.md](3.4.0-pre1.md) |
