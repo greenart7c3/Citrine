@@ -271,8 +271,6 @@ private fun NavGraphBuilder.settingsDestinations(
     composable(Route.WebClientsSettings.route) {
         WebClientsSettingsScreen(
             modifier = subScreenModifier,
-            storageHelper = storageHelper,
-            onApplyChanges = restartRelay,
             onBrowseNsites = { navController.navigate(Route.BrowseNsites.route) },
             onNsiteRelays = { navController.navigate(Route.NsiteRelaysSettings.route) },
         )

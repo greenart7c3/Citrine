@@ -1,9 +1,13 @@
 package com.greenart7c3.citrine.ui.settings
 
+import android.content.Context
+import android.content.Intent
 import android.content.res.Resources
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,19 +30,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.greenart7c3.citrine.Citrine
 import com.greenart7c3.citrine.R
+import com.greenart7c3.citrine.logs.Log
 import com.greenart7c3.citrine.server.NsiteInfo
 import com.greenart7c3.citrine.service.NsiteManager
-import com.greenart7c3.citrine.ui.StoragePickerHelper
+import com.greenart7c3.citrine.ui.LocalAppScope
 import com.greenart7c3.citrine.ui.components.NsiteRow
 import com.greenart7c3.citrine.ui.components.WebAppInput
 import com.greenart7c3.citrine.ui.components.WebAppRow
@@ -55,20 +66,118 @@ private fun formatNsiteFeedback(resources: Resources, feedback: NsiteActionFeedb
     }
 }
 
+private fun handlePickedWebClientFolder(
+    context: Context,
+    resources: Resources,
+    treeUri: Uri?,
+    pendingName: String,
+    onAddWebClient: (String, String) -> Boolean,
+) {
+    if (treeUri == null || pendingName.isBlank()) return
+    runCatching {
+        context.contentResolver.takePersistableUriPermission(
+            treeUri,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION,
+        )
+    }.onFailure { e ->
+        Log.w(Citrine.TAG, "Failed to persist read permission for web client folder", e)
+    }
+    val canRead = runCatching {
+        DocumentFile.fromTreeUri(context, treeUri)?.canRead() == true
+    }.getOrDefault(false)
+    if (!canRead) {
+        Toast.makeText(context, resources.getString(R.string.web_client_folder_unreadable), Toast.LENGTH_SHORT).show()
+        return
+    }
+    onAddWebClient(pendingName, treeUri.toString())
+}
+
+private fun launchWebClientFolderPicker(
+    context: Context,
+    resources: Resources,
+    rawName: String,
+    validateName: (String) -> WebClientNameValidation,
+    onValidName: (String) -> Unit,
+    launchPicker: () -> Unit,
+) {
+    when (val validation = validateName(rawName)) {
+        WebClientNameValidation.Blank -> {
+            Toast.makeText(context, resources.getString(R.string.name_cannot_be_blank), Toast.LENGTH_SHORT).show()
+        }
+        WebClientNameValidation.Invalid -> {
+            Toast.makeText(context, resources.getString(R.string.invalid_web_client_name), Toast.LENGTH_SHORT).show()
+        }
+        is WebClientNameValidation.Valid -> {
+            onValidName(validation.normalizedName)
+            runCatching { launchPicker() }.onFailure { e ->
+                Log.w(Citrine.TAG, "Failed to launch folder picker for web client", e)
+                onValidName("")
+                Toast.makeText(context, resources.getString(R.string.web_client_folder_unreadable), Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+}
+
+@Composable
+private fun rememberAddWebClientAction(
+    rawNameProvider: () -> String,
+    validateName: (String) -> WebClientNameValidation,
+    onAddWebClient: (String, String) -> Boolean,
+): () -> Unit {
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val focusManager = LocalFocusManager.current
+    var pendingWebClientName by rememberSaveable { mutableStateOf("") }
+
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        val selectedName = pendingWebClientName
+        pendingWebClientName = ""
+        handlePickedWebClientFolder(
+            context = context,
+            resources = resources,
+            treeUri = treeUri,
+            pendingName = selectedName,
+            onAddWebClient = onAddWebClient,
+        )
+    }
+
+    return {
+        focusManager.clearFocus()
+        launchWebClientFolderPicker(
+            context = context,
+            resources = resources,
+            rawName = rawNameProvider(),
+            validateName = validateName,
+            onValidName = { pendingWebClientName = it },
+            launchPicker = { folderPickerLauncher.launch(null) },
+        )
+    }
+}
+
 @Composable
 fun WebClientsSettingsScreen(
-    storageHelper: StoragePickerHelper,
-    onApplyChanges: () -> Unit,
     onBrowseNsites: () -> Unit,
     onNsiteRelays: () -> Unit,
     modifier: Modifier = Modifier,
-    viewModel: WebClientsSettingsViewModel = viewModel(factory = WebClientsSettingsViewModel.factory(LocalContext.current.applicationContext)),
+    viewModel: WebClientsSettingsViewModel = viewModel(
+        factory = WebClientsSettingsViewModel.factory(
+            LocalContext.current.applicationContext,
+            LocalAppScope.current,
+        ),
+    ),
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val nsites by NsiteManager.installedNsites.collectAsState()
+    val onAddWebClient = rememberAddWebClientAction(
+        rawNameProvider = { viewModel.webPath.text },
+        validateName = viewModel::validateWebClientName,
+        onAddWebClient = viewModel::addWebClient,
+    )
 
     LaunchedEffect(Unit) {
         viewModel.reloadNsites()
@@ -78,46 +187,32 @@ fun WebClientsSettingsScreen(
     }
 
     Surface(modifier) {
-        storageHelper.onFolderSelected = { _, folder ->
-            viewModel.addWebClient(folder.uri.toString())
-        }
-
-        Column(modifier = Modifier.fillMaxSize()) {
-            LazyColumn(modifier = Modifier.weight(1f)) {
-                webClientItems(
-                    webPath = viewModel.webPath,
-                    onWebPathChange = { viewModel.webPath = it },
-                    onAdd = { nameNotBlankResource ->
-                        if (viewModel.webPath.text.isBlank()) {
-                            Toast.makeText(context, nameNotBlankResource, Toast.LENGTH_SHORT).show()
-                        } else {
-                            storageHelper.openFolderPicker()
-                        }
-                    },
-                    paths = viewModel.webClients.keys.toList(),
-                    onOpen = { item -> openLocalNsiteUrl(context, item.removePrefix("/")) },
-                    onDelete = viewModel::removeWebClient,
-                )
-                nsiteHeaderItem(
-                    hasInstalledNsites = nsites.isNotEmpty(),
-                    isCheckingUpdates = viewModel.isCheckingUpdates,
-                    onBrowseNsites = onBrowseNsites,
-                    onCheckForUpdates = viewModel::checkForUpdates,
-                    onNsiteRelays = onNsiteRelays,
-                )
-                nsiteItems(
-                    nsites = nsites,
-                    updatesAvailable = viewModel.updatesAvailable,
-                    updatingAddresses = viewModel.updatingAddresses,
-                    onOpen = { nsite -> openLocalNsiteUrl(context, nsite.folderName) },
-                    onToggleAutoUpdate = viewModel::setAutoUpdate,
-                    onUpdate = viewModel::applyUpdate,
-                    onDelete = viewModel::deleteNsite,
-                    onCopyUrl = { url -> copyToClipboard(scope, clipboard, url) },
-                )
-            }
-
-            SettingsApplyBar(enabled = !viewModel.isLoading, onApply = { viewModel.applyChanges(onApplyChanges) })
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            webClientItems(
+                webPath = viewModel.webPath,
+                onWebPathChange = { viewModel.webPath = it },
+                onAdd = onAddWebClient,
+                paths = viewModel.webClients.keys.sorted(),
+                onOpen = { item -> openLocalNsiteUrl(context, item.removePrefix("/")) },
+                onDelete = viewModel::removeWebClient,
+            )
+            nsiteHeaderItem(
+                hasInstalledNsites = nsites.isNotEmpty(),
+                isCheckingUpdates = viewModel.isCheckingUpdates,
+                onBrowseNsites = onBrowseNsites,
+                onCheckForUpdates = viewModel::checkForUpdates,
+                onNsiteRelays = onNsiteRelays,
+            )
+            nsiteItems(
+                nsites = nsites,
+                updatesAvailable = viewModel.updatesAvailable,
+                updatingAddresses = viewModel.updatingAddresses,
+                onOpen = { nsite -> openLocalNsiteUrl(context, nsite.folderName) },
+                onToggleAutoUpdate = viewModel::setAutoUpdate,
+                onUpdate = viewModel::applyUpdate,
+                onDelete = viewModel::deleteNsite,
+                onCopyUrl = { url -> copyToClipboard(scope, clipboard, url) },
+            )
         }
     }
 }
@@ -125,17 +220,16 @@ fun WebClientsSettingsScreen(
 private fun LazyListScope.webClientItems(
     webPath: TextFieldValue,
     onWebPathChange: (TextFieldValue) -> Unit,
-    onAdd: (nameNotBlankMessage: String) -> Unit,
+    onAdd: () -> Unit,
     paths: List<String>,
     onOpen: (String) -> Unit,
     onDelete: (String) -> Unit,
 ) {
     item(key = "web_app_input", contentType = "input") {
-        val nameNotBlankResource = stringResource(R.string.name_cannot_be_blank)
         WebAppInput(
             value = webPath,
             onValueChange = onWebPathChange,
-            onAdd = { onAdd(nameNotBlankResource) },
+            onAdd = onAdd,
         )
     }
     items(

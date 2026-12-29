@@ -115,6 +115,8 @@
     <string name="preserved_kinds_from_deletion_description">События этих типов никогда не удаляются очисткой по возрасту, независимо от настройки «удалять события старше чем».</string>
     <string name="name_access_client_with_name_localhost_port">Имя (доступ к клиенту с помощью name.localhost:port)</string>
     <string name="name_cannot_be_blank">Имя не может быть пустым</string>
+    <string name="invalid_web_client_name">Используйте только латинские буквы, цифры и дефисы (имя не должно совпадать с установленным nsite)</string>
+    <string name="web_client_folder_unreadable">Не удалось прочитать выбранную папку</string>
     <string name="crash_report_send_prompt">Citrine аварийно завершился. Отправить отчёт разработчику в зашифрованном личном сообщении? Подпишите его через Amber, чтобы разработчик увидел ваш публичный ключ и смог ответить, или отправьте анонимно с одноразовым ключом.</string>
     <string name="crash_report_sign_with_amber">Подписать через Amber</string>
     <string name="crash_report_send_anonymously">Отправить анонимно</string>

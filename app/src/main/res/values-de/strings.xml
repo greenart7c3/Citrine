@@ -115,6 +115,8 @@
     <string name="preserved_kinds_from_deletion_description">Events dieser Kinds werden von der altersbasierten Bereinigung nie entfernt, unabhängig von der Einstellung \"Events löschen, die älter sind als\".</string>
     <string name="name_access_client_with_name_localhost_port">Name (Client über name.localhost:port aufrufen)</string>
     <string name="name_cannot_be_blank">Name darf nicht leer sein</string>
+    <string name="invalid_web_client_name">Nur Buchstaben, Ziffern und Bindestriche verwenden (darf keinem installierten Nsite entsprechen)</string>
+    <string name="web_client_folder_unreadable">Der ausgewählte Ordner konnte nicht gelesen werden</string>
     <string name="crash_report_send_prompt">Citrine ist abgestürzt. Den Bericht verschlüsselt an den Entwickler senden? Signiere ihn mit Amber, damit der Entwickler deinen öffentlichen Schlüssel sieht und antworten kann, oder sende ihn anonym mit einem Wegwerfschlüssel.</string>
     <string name="crash_report_sign_with_amber">Mit Amber signieren</string>
     <string name="crash_report_send_anonymously">Anonym senden</string>

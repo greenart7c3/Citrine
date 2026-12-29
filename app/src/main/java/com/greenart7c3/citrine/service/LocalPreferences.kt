@@ -7,6 +7,8 @@ import com.greenart7c3.citrine.server.DEFAULT_MAX_EVENT_SIZE
 import com.greenart7c3.citrine.server.OlderThan
 import com.greenart7c3.citrine.server.RelayHostValidator
 import com.greenart7c3.citrine.server.Settings
+import com.greenart7c3.citrine.server.canonicalWebClientKey
+import java.util.concurrent.ConcurrentHashMap
 
 object PrefKeys {
     const val ALLOWED_KINDS = "allowed_kinds"
@@ -150,8 +152,8 @@ object LocalPreferences {
         putBoolean(PrefKeys.PROXY_ALL_URLS, settings.proxyAllUrls)
         putBoolean(PrefKeys.USE_TOR, settings.useTor)
         putString(PrefKeys.ONION_HOSTNAME, settings.onionHostname)
-        if (Settings.webClients.isNotEmpty()) {
-            putString(PrefKeys.WEB_CLIENTS, Settings.webClientsToJson())
+        if (settings.webClients.isNotEmpty()) {
+            putString(PrefKeys.WEB_CLIENTS, settings.webClientsToJson())
         } else {
             remove(PrefKeys.WEB_CLIENTS)
         }
@@ -257,8 +259,13 @@ object LocalPreferences {
         Settings.proxyAllUrls = prefs.getBoolean(PrefKeys.PROXY_ALL_URLS, Settings.useProxy)
         Settings.useTor = prefs.getBoolean(PrefKeys.USE_TOR, false)
         Settings.onionHostname = prefs.getString(PrefKeys.ONION_HOSTNAME, "") ?: ""
-        prefs.getString(PrefKeys.WEB_CLIENTS, null)?.let {
-            Settings.webClients = Settings.webClientFromJson(it)
+        val loadedWebClients = prefs.getString(PrefKeys.WEB_CLIENTS, null)
+            ?.let { runCatching { Settings.webClientFromJson(it) }.getOrNull() }
+            ?: ConcurrentHashMap()
+        Settings.webClients = ConcurrentHashMap<String, String>().apply {
+            loadedWebClients.forEach { (rawKey, uri) ->
+                put(canonicalWebClientKey(rawKey) ?: rawKey, uri)
+            }
         }
         prefs.getString(PrefKeys.NSITES, null)?.let {
             Settings.nsites = Settings.nsitesFromJson(it)

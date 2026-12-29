@@ -90,7 +90,9 @@ object Settings {
     var proxyAllUrls = false
     var useTor = false
     var onionHostname = ""
-    var webClients = mutableMapOf<String, String>()
+
+    @Volatile
+    var webClients: MutableMap<String, String> = java.util.concurrent.ConcurrentHashMap()
 
     /**
      * Installed nsites (NIP-5A static websites). Downloaded to filesDir/nsites/<folderName>
@@ -226,7 +228,7 @@ object Settings {
         proxyAllUrls = false
         useTor = false
         onionHostname = ""
-        webClients = mutableMapOf()
+        webClients = java.util.concurrent.ConcurrentHashMap()
         nsites = mutableListOf()
         lastNsiteCheck = 0L
         nsiteRelays = DEFAULT_NSITE_RELAYS
@@ -251,7 +253,7 @@ object Settings {
         showEventGraph = true
     }
 
-    fun webClientFromJson(json: String): MutableMap<String, String> = JacksonMapper.mapper.readValue<MutableMap<String, String>>(json)
+    fun webClientFromJson(json: String): MutableMap<String, String> = concurrentMapFromJson(json)
 
     fun webClientsToJson(): String = JacksonMapper.mapper.writeValueAsString(webClients)
 

@@ -10,11 +10,21 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.greenart7c3.citrine.Citrine
+import com.greenart7c3.citrine.logs.Log
+import com.greenart7c3.citrine.server.NsiteInfo
 import com.greenart7c3.citrine.server.Settings
+import com.greenart7c3.citrine.server.normalizeWebClientName
+import com.greenart7c3.citrine.service.CustomWebSocketService
 import com.greenart7c3.citrine.service.LocalPreferences
 import com.greenart7c3.citrine.service.NsiteManager
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -28,13 +38,79 @@ sealed interface NsiteActionFeedback {
     data class UpdateFailed(val displayName: String, val reason: String) : NsiteActionFeedback
 }
 
-class WebClientsSettingsViewModel(private val appContext: Context) : ViewModel() {
-    var isLoading by mutableStateOf(false)
-        private set
+sealed interface WebClientNameValidation {
+    data class Valid(val normalizedName: String) : WebClientNameValidation
+    data object Blank : WebClientNameValidation
+    data object Invalid : WebClientNameValidation
+}
+
+internal interface WebClientActions {
+    fun currentWebClients(): Map<String, String>
+    fun updateInMemory(webClients: Map<String, String>)
+    fun persist()
+    fun startServer(key: String, uri: String)
+    fun stopServer(key: String)
+    fun installedNsites(): List<NsiteInfo>
+}
+
+internal class WebClientMutationQueue {
+    private val queue = Channel<() -> Unit>(Channel.UNLIMITED)
+    private val started = AtomicBoolean(false)
+
+    fun enqueue(
+        scope: CoroutineScope,
+        dispatcher: CoroutineDispatcher,
+        mutation: () -> Unit,
+    ) {
+        if (started.compareAndSet(false, true)) {
+            scope.launch(dispatcher) {
+                for (op in queue) {
+                    try {
+                        op()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(Citrine.TAG, "Failed to apply web client mutation", e)
+                    }
+                }
+            }
+        }
+        queue.trySend(mutation)
+    }
+}
+
+private class DefaultWebClientActions(private val appContext: Context) : WebClientActions {
+    override fun currentWebClients(): Map<String, String> = Settings.webClients.toMap()
+
+    override fun updateInMemory(webClients: Map<String, String>) {
+        Settings.webClients = ConcurrentHashMap(webClients)
+    }
+
+    override fun persist() {
+        LocalPreferences.saveSettingsToEncryptedStorage(Settings, appContext)
+    }
+
+    override fun startServer(key: String, uri: String) {
+        CustomWebSocketService.server?.startWebClientServer(key, uri)
+    }
+
+    override fun stopServer(key: String) {
+        CustomWebSocketService.server?.stopWebClientServer(key)
+    }
+
+    override fun installedNsites(): List<NsiteInfo> = NsiteManager.installedNsites.value
+}
+
+class WebClientsSettingsViewModel internal constructor(
+    private val actions: WebClientActions,
+    private val appScope: CoroutineScope,
+    private val mutationQueue: WebClientMutationQueue = sharedMutationQueue,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : ViewModel() {
     var isCheckingUpdates by mutableStateOf(false)
         private set
     var webPath by mutableStateOf(TextFieldValue(""))
-    var webClients by mutableStateOf<Map<String, String>>(Settings.webClients.toMap())
+    var webClients by mutableStateOf<Map<String, String>>(actions.currentWebClients())
         private set
     var updatesAvailable by mutableStateOf<Set<String>>(emptySet())
         private set
@@ -44,15 +120,49 @@ class WebClientsSettingsViewModel(private val appContext: Context) : ViewModel()
     private val _feedback = MutableSharedFlow<NsiteActionFeedback>(extraBufferCapacity = 4)
     val feedback: SharedFlow<NsiteActionFeedback> = _feedback.asSharedFlow()
 
-    /** Serves the picked folder at the typed path and clears the path field. */
-    fun addWebClient(folderUri: String) {
-        val path = if (webPath.text.startsWith("/")) webPath.text else "/${webPath.text}"
-        webClients = webClients + (path to folderUri)
-        webPath = TextFieldValue("")
+    fun validateWebClientName(rawName: String): WebClientNameValidation {
+        if (rawName.isBlank()) return WebClientNameValidation.Blank
+        val normalized = normalizeWebClientName(rawName) ?: return WebClientNameValidation.Invalid
+        val collidesWithNsite = actions.installedNsites().any {
+            it.folderName.equals(normalized, ignoreCase = true)
+        }
+        return if (collidesWithNsite) {
+            WebClientNameValidation.Invalid
+        } else {
+            WebClientNameValidation.Valid(normalized)
+        }
     }
 
+    /** Persists the picked folder at the normalized name, starts serving it, and clears the input field. */
+    fun addWebClient(rawName: String, folderUri: String): Boolean {
+        val validation = validateWebClientName(rawName)
+        if (validation !is WebClientNameValidation.Valid) return false
+        val key = "/${validation.normalizedName}"
+        val updated = webClients + (key to folderUri)
+        webClients = updated
+        webPath = TextFieldValue("")
+        actions.updateInMemory(updated)
+        mutationQueue.enqueue(appScope, ioDispatcher) {
+            actions.persist()
+        }
+        mutationQueue.enqueue(appScope, ioDispatcher) {
+            actions.startServer(key, folderUri)
+        }
+        return true
+    }
+
+    /** Stops serving the web client and removes it from persisted settings. */
     fun removeWebClient(path: String) {
-        webClients = webClients - path
+        if (path !in webClients) return
+        val updated = webClients - path
+        webClients = updated
+        actions.updateInMemory(updated)
+        mutationQueue.enqueue(appScope, ioDispatcher) {
+            actions.stopServer(path)
+        }
+        mutationQueue.enqueue(appScope, ioDispatcher) {
+            actions.persist()
+        }
     }
 
     /** Re-reads the installed nsites from [Settings], which other screens change. */
@@ -113,21 +223,16 @@ class WebClientsSettingsViewModel(private val appContext: Context) : ViewModel()
         updatesAvailable = updatesAvailable - address
     }
 
-    /** Writes the edited web clients to [Settings] and persists them. */
-    fun applyChanges(onApplyChanges: () -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
-            isLoading = true
-            Settings.webClients = webClients.toMutableMap()
-            LocalPreferences.saveSettingsToEncryptedStorage(Settings, appContext)
-            onApplyChanges()
-            delay(1500)
-            isLoading = false
-        }
-    }
-
     companion object {
-        fun factory(appContext: Context): ViewModelProvider.Factory = viewModelFactory {
-            initializer { WebClientsSettingsViewModel(appContext) }
+        private val sharedMutationQueue = WebClientMutationQueue()
+
+        fun factory(appContext: Context, appScope: CoroutineScope): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                WebClientsSettingsViewModel(
+                    actions = DefaultWebClientActions(appContext),
+                    appScope = appScope,
+                )
+            }
         }
     }
 }

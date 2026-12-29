@@ -115,6 +115,8 @@
     <string name="preserved_kinds_from_deletion_description">Les événements de ces types ne sont jamais supprimés par le nettoyage basé sur l\'âge, quel que soit le paramètre « supprimer les événements antérieurs à ».</string>
     <string name="name_access_client_with_name_localhost_port">Nom (accéder au client via nom.localhost:port)</string>
     <string name="name_cannot_be_blank">Le nom ne peut pas être vide</string>
+    <string name="invalid_web_client_name">Utilisez uniquement des lettres, des chiffres et des tirets (ne doit pas correspondre à un nsite installé)</string>
+    <string name="web_client_folder_unreadable">Impossible de lire le dossier sélectionné</string>
     <string name="crash_report_send_prompt">Citrine a planté. Envoyer le rapport au développeur en message privé chiffré ? Signez-le avec Amber pour que le développeur voie votre clé publique et puisse répondre, ou envoyez-le anonymement avec une clé jetable.</string>
     <string name="crash_report_sign_with_amber">Signer avec Amber</string>
     <string name="crash_report_send_anonymously">Envoyer anonymement</string>

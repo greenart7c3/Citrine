@@ -115,6 +115,8 @@
     <string name="preserved_kinds_from_deletion_description">これらの種類のイベントは、「次の期間より古いイベントを削除」の設定にかかわらず、期間ベースのクリーンアップで削除されることはありません。</string>
     <string name="name_access_client_with_name_localhost_port">名前（name.localhost:port でクライアントにアクセス）</string>
     <string name="name_cannot_be_blank">名前を空にすることはできません</string>
+    <string name="invalid_web_client_name">英数字とハイフンのみを使用してください（インストール済みの nsite と同じ名前は使えません）</string>
+    <string name="web_client_folder_unreadable">選択したフォルダーを読み取れませんでした</string>
     <string name="crash_report_send_prompt">Citrine がクラッシュしました。レポートを暗号化された DM で開発者に送信しますか？Amber で署名すると開発者にあなたの公開鍵が表示され返信できます。使い捨ての鍵で匿名で送信することもできます。</string>
     <string name="crash_report_sign_with_amber">Amber で署名</string>
     <string name="crash_report_send_anonymously">匿名で送信</string>

@@ -115,6 +115,8 @@
     <string name="preserved_kinds_from_deletion_description">Los eventos de estos tipos nunca se eliminan con la limpieza por antigüedad, independientemente del ajuste \"eliminar eventos anteriores a\".</string>
     <string name="name_access_client_with_name_localhost_port">Nombre (cliente de acceso con nombre.localhost:puerto)</string>
     <string name="name_cannot_be_blank">El nombre no puede estar en blanco</string>
+    <string name="invalid_web_client_name">Usa solo letras, números y guiones (no puede coincidir con un nsite instalado)</string>
+    <string name="web_client_folder_unreadable">No se pudo leer la carpeta seleccionada</string>
     <string name="crash_report_send_prompt">Citrine se cerró inesperadamente. ¿Enviar el informe al desarrollador en un mensaje directo cifrado? Fírmalo con Amber para que el desarrollador vea tu clave pública y pueda responderte, o envíalo de forma anónima con una clave desechable.</string>
     <string name="crash_report_sign_with_amber">Firmar con Amber</string>
     <string name="crash_report_send_anonymously">Enviar de forma anónima</string>

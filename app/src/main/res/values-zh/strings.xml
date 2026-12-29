@@ -115,6 +115,8 @@
     <string name="preserved_kinds_from_deletion_description">这些类型的事件永远不会被基于时间的清理删除，无论「删除早于该时间的事件」如何设定。</string>
     <string name="name_access_client_with_name_localhost_port">名称（使用 name.localhost:port 访问客户端）</string>
     <string name="name_cannot_be_blank">名称不能为空</string>
+    <string name="invalid_web_client_name">仅使用字母、数字和连字符（不能与已安装的 nsite 重名）</string>
+    <string name="web_client_folder_unreadable">无法读取所选文件夹</string>
     <string name="crash_report_send_prompt">Citrine 崩溃了。要通过加密私信把报告发送给开发者吗？用 Amber 签名后开发者能看到你的公钥并回复，也可以用一次性密钥匿名发送。</string>
     <string name="crash_report_sign_with_amber">用 Amber 签名</string>
     <string name="crash_report_send_anonymously">匿名发送</string>

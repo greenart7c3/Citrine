@@ -114,6 +114,8 @@
     <string name="preserved_kinds_from_deletion_description">Events of these kinds are never removed by the age-based cleanup, regardless of the \"delete events older than\" setting.</string>
     <string name="name_access_client_with_name_localhost_port">Name (access client with name.localhost:port)</string>
     <string name="name_cannot_be_blank">Name cannot be blank</string>
+    <string name="invalid_web_client_name">Use only letters, numbers, and hyphens (must not match an installed nsite)</string>
+    <string name="web_client_folder_unreadable">Could not read the selected folder</string>
     <string name="crash_report_send_prompt">Citrine crashed. Send the report to the developer in an encrypted DM? Sign it with Amber so the developer sees your public key and can reply, or send it anonymously with a throwaway key.</string>
     <string name="crash_report_sign_with_amber">Sign with Amber</string>
     <string name="crash_report_send_anonymously">Send anonymously</string>

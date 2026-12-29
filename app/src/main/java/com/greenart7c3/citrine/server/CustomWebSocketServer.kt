@@ -225,6 +225,16 @@ class CustomWebSocketServer(
         eventStore.storeBatch(events)
     }
 
+    /** Hot-adds (or replaces) a running server for a manual web client without restarting the relay. */
+    fun startWebClientServer(name: String, uriString: String) {
+        webClients.startWebClientServer(name, uriString)
+    }
+
+    /** Stops and removes a running manual web client server (used on delete). */
+    fun stopWebClientServer(name: String) {
+        webClients.stopWebClientServer(name)
+    }
+
     /** Hot-adds (or replaces) a running server for an installed nsite without restarting the relay. */
     fun startNsiteServer(nsite: NsiteInfo) {
         webClients.startNsiteServer(nsite)

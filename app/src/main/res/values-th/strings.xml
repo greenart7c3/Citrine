@@ -115,6 +115,8 @@
     <string name="preserved_kinds_from_deletion_description">อีเวนต์ของชนิดเหล่านี้จะไม่ถูกลบโดยการล้างข้อมูลตามอายุ ไม่ว่าการตั้งค่า \"ลบอีเวนต์ที่เก่ากว่า\" จะเป็นอย่างไร</string>
     <string name="name_access_client_with_name_localhost_port">ชื่อ (เข้าถึงไคลเอนต์ด้วย name.localhost:port)</string>
     <string name="name_cannot_be_blank">ชื่อต้องไม่ว่างเปล่า</string>
+    <string name="invalid_web_client_name">ใช้ได้เฉพาะตัวอักษรภาษาอังกฤษ ตัวเลข และขีดกลางเท่านั้น (ต้องไม่ซ้ำกับ nsite ที่ติดตั้งอยู่)</string>
+    <string name="web_client_folder_unreadable">ไม่สามารถอ่านโฟลเดอร์ที่เลือกได้</string>
     <string name="crash_report_send_prompt">Citrine หยุดทำงานกะทันหัน ต้องการส่งรายงานให้ผู้พัฒนาเป็นข้อความส่วนตัวที่เข้ารหัสหรือไม่? ลงนามด้วย Amber เพื่อให้ผู้พัฒนาเห็นกุญแจสาธารณะของคุณและตอบกลับได้ หรือส่งแบบไม่ระบุตัวตนด้วยกุญแจใช้ครั้งเดียว</string>
     <string name="crash_report_sign_with_amber">ลงนามด้วย Amber</string>
     <string name="crash_report_send_anonymously">ส่งแบบไม่ระบุตัวตน</string>

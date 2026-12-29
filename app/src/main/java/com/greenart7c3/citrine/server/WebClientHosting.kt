@@ -34,32 +34,144 @@ import io.ktor.server.response.respondOutputStream
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.copyTo
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.ServerSocket
 import java.util.concurrent.ConcurrentHashMap
 
-data class WebClientServer(
+internal enum class WebClientKind {
+    MANUAL,
+    NSITE,
+}
+
+internal data class WebClientServer(
     val name: String,
     val rootUri: Uri,
     val port: Int,
     val server: EmbeddedServer<*, *>,
+    val kind: WebClientKind,
 )
 
-private fun DocumentFile?.findFileRecursive(path: String): DocumentFile? {
-    if (this == null) return null
-    val parts = path.split("/")
-    var current: DocumentFile = this
-    for (part in parts) {
-        val next = current.findFile(part) ?: return null
-        current = next
+internal data class ParsedWebClientPath(
+    val segments: List<String>,
+    val isSpaRoute: Boolean,
+)
+
+private val RFC1123_LABEL_REGEX = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+private val TRAILING_PORT_REGEX = Regex(":\\d+$")
+private val UNSAFE_SEGMENT_NAMES = setOf("", ".", "..")
+private val FORBIDDEN_SEGMENT_CHARS = charArrayOf('/', '\\', '\u0000')
+
+internal fun normalizeWebClientName(raw: String): String? {
+    var candidate = raw.trim().lowercase()
+    val hasScheme = candidate.startsWith("http://") || candidate.startsWith("https://")
+    if (hasScheme) {
+        candidate = candidate.substringAfter("://")
+            .substringBefore('/')
+            .substringBefore('?')
+            .substringBefore('#')
+    }
+    candidate = candidate.trim('/')
+    val authorityPart = candidate.substringBefore('/').substringBefore('?').substringBefore('#')
+    if (authorityPart.contains(".localhost")) {
+        candidate = authorityPart
+    }
+    candidate = candidate.replace(TRAILING_PORT_REGEX, "").trimEnd('.')
+    if (candidate.endsWith(".localhost")) {
+        candidate = candidate.removeSuffix(".localhost")
+    }
+    candidate = candidate.trim('/')
+    return candidate.takeIf { RFC1123_LABEL_REGEX.matches(it) }
+}
+
+internal fun canonicalWebClientKey(raw: String): String? = normalizeWebClientName(raw)?.let { "/$it" }
+
+private fun parsePercentByte(segment: String, index: Int): Int? {
+    if (index + 2 >= segment.length) return null
+    val hi = segment[index + 1].digitToIntOrNull(16)
+    val lo = segment[index + 2].digitToIntOrNull(16)
+    return if (hi != null && lo != null) (hi shl 4) or lo else null
+}
+
+private fun decodePercentEncodedSegment(segment: String): String? {
+    if ('%' !in segment) return segment
+    val out = ByteArrayOutputStream(segment.length)
+    var index = 0
+    while (index < segment.length) {
+        val percentIndex = segment.indexOf('%', index)
+        if (percentIndex < 0) {
+            out.write(segment.substring(index).toByteArray(Charsets.UTF_8))
+            break
+        }
+        if (percentIndex > index) {
+            out.write(segment.substring(index, percentIndex).toByteArray(Charsets.UTF_8))
+        }
+        val decodedByte = parsePercentByte(segment, percentIndex) ?: return null
+        out.write(decodedByte)
+        index = percentIndex + 3
+    }
+    return out.toString(Charsets.UTF_8.name())
+}
+
+private fun isSafePathSegment(decoded: String): Boolean {
+    if (decoded in UNSAFE_SEGMENT_NAMES) return false
+    return decoded.indexOfAny(FORBIDDEN_SEGMENT_CHARS) < 0
+}
+
+internal fun parseWebClientRequestPath(rawUri: String): ParsedWebClientPath? {
+    val cleanPath = rawUri.substringBefore('#')
+        .substringBefore('?')
+        .trimStart('/')
+    if (cleanPath.isEmpty()) {
+        return ParsedWebClientPath(segments = emptyList(), isSpaRoute = true)
+    }
+    val rawSegments = cleanPath.split('/').filter { it.isNotEmpty() }
+    val decoded = ArrayList<String>(rawSegments.size)
+    for (segment in rawSegments) {
+        val decodedSegment = decodePercentEncodedSegment(segment)
+        if (decodedSegment == null || !isSafePathSegment(decodedSegment)) return null
+        decoded.add(decodedSegment)
+    }
+    val isSpaRoute = decoded.isEmpty() || !decoded.last().contains('.')
+    return ParsedWebClientPath(segments = decoded, isSpaRoute = isSpaRoute)
+}
+
+private fun DocumentFile?.findFileRecursive(segments: List<String>): DocumentFile? {
+    var current = this ?: return null
+    for (part in segments) {
+        current = current.findFile(part) ?: return null
     }
     return current
 }
 
+private fun DocumentFile.findIndexHtml(): DocumentFile? = findFile("index.html")?.takeIf { it.exists() && it.isFile }
+
+private fun resolveDocumentEntry(entry: DocumentFile?): DocumentFile? {
+    if (entry == null || !entry.exists()) return null
+    return when {
+        entry.isFile -> entry
+        entry.isDirectory -> entry.findIndexHtml()
+        else -> null
+    }
+}
+
+private fun resolveTargetDocument(root: DocumentFile, parsed: ParsedWebClientPath): DocumentFile? {
+    val direct = if (parsed.segments.isEmpty()) {
+        null
+    } else {
+        resolveDocumentEntry(root.findFileRecursive(parsed.segments))
+    }
+    if (direct != null) return direct
+    return if (parsed.isSpaRoute) root.findIndexHtml() else null
+}
+
 private fun randomFreePort(): Int = ServerSocket(0).use { it.localPort }
 
-private fun extractClientName(host: String): String? {
-    val cleanHost = host.substringBefore(":")
+internal fun extractClientName(host: String): String? {
+    val cleanHost = host.trim()
+        .substringBefore(':')
+        .trimEnd('.')
+        .lowercase()
     if (!cleanHost.endsWith(".localhost")) return null
     return cleanHost.removeSuffix(".localhost")
         .takeIf { it.isNotBlank() }
@@ -79,6 +191,11 @@ private val hopByHopHeaders = setOf(
     HttpHeaders.Upgrade.lowercase(),
 )
 
+private val excludedResponseHeaders = hopByHopHeaders + setOf(
+    HttpHeaders.ContentLength.lowercase(),
+    HttpHeaders.ContentType.lowercase(),
+)
+
 internal fun buildSafeLoopbackProxyUrl(port: Int, rawUri: String): String? {
     if (!rawUri.startsWith("/") || rawUri.startsWith("//")) return null
     if (rawUri.any { it.isISOControl() || it.isWhitespace() }) return null
@@ -95,8 +212,14 @@ internal fun buildSafeLoopbackProxyUrl(port: Int, rawUri: String): String? {
     return if (rawQuery.isEmpty()) built else "$built?$rawQuery"
 }
 
-internal class WebClientHosting(private val context: Context) {
+internal class WebClientHosting(
+    private val context: Context,
+    private val treeResolver: (Uri) -> DocumentFile? = { uri ->
+        runCatching { DocumentFile.fromTreeUri(context, uri) }.getOrNull()
+    },
+) {
     private val webClientServers = ConcurrentHashMap<String, WebClientServer>()
+    private val registryLock = Any()
 
     private val resolver: ContentResolver = context.contentResolver
 
@@ -106,8 +229,13 @@ internal class WebClientHosting(private val context: Context) {
     }
 
     fun stopAll() {
-        webClientServers.forEach {
-            it.value.server.stop()
+        synchronized(registryLock) {
+            val entries = webClientServers.entries.toList()
+            webClientServers.clear()
+            entries.forEach { (_, clientServer) ->
+                runCatching { clientServer.server.stop() }
+                    .onFailure { e -> Log.w(Citrine.TAG, "Failed to stop web client '${clientServer.name}'", e) }
+            }
         }
     }
 
@@ -137,43 +265,44 @@ internal class WebClientHosting(private val context: Context) {
         call: ApplicationCall,
         rootUri: Uri,
     ) {
-        val requestedPath = call.request.uri.trimStart('/')
-        Log.d(Citrine.TAG, requestedPath)
-
-        val root = DocumentFile.fromTreeUri(context, rootUri)
-        if (root == null) {
-            Log.d(Citrine.TAG, "$requestedPath not found")
-            return call.respond(HttpStatusCode.InternalServerError, null)
+        val rawUri = call.request.uri
+        val parsed = parseWebClientRequestPath(rawUri)
+        if (parsed == null) {
+            Log.d(Citrine.TAG, "Invalid web client path: $rawUri")
+            return call.respond(HttpStatusCode.BadRequest, null)
         }
 
-        val requestedFile = root.findFileRecursive(requestedPath)?.takeIf { it.exists() && it.isFile }
-        val isSpaRoute = requestedPath.isEmpty() || !requestedPath.contains('.')
-        val targetFile = requestedFile
-            ?: if (isSpaRoute) {
-                root.findFile("index.html")?.takeIf { it.exists() && it.isFile }
-            } else {
-                null
-            }
-
-        if (targetFile == null) {
-            Log.d(Citrine.TAG, "$requestedPath not found")
+        val root = treeResolver(rootUri)
+        if (root == null) {
+            Log.d(Citrine.TAG, "$rawUri not found (unreadable tree)")
             return call.respond(HttpStatusCode.NotFound, null)
         }
 
-        resolver.openInputStream(targetFile.uri)?.use { input ->
+        val targetFile = resolveTargetDocument(root, parsed)
+        if (targetFile == null) {
+            Log.d(Citrine.TAG, "$rawUri not found")
+            return call.respond(HttpStatusCode.NotFound, null)
+        }
+
+        val inputStream = runCatching { resolver.openInputStream(targetFile.uri) }
+            .onFailure { e -> Log.w(Citrine.TAG, "Failed to open web client file ${targetFile.name}", e) }
+            .getOrNull()
+        if (inputStream == null) {
+            Log.d(Citrine.TAG, "${targetFile.name} not sent")
+            return call.respond(HttpStatusCode.NotFound, null)
+        }
+
+        inputStream.use { input ->
             Log.d(Citrine.TAG, "${targetFile.name} sent")
             call.respondOutputStream(
                 contentType = ContentType.defaultForFilePath(targetFile.name ?: "index.html"),
             ) {
                 input.copyTo(this)
             }
-        } ?: run {
-            Log.d(Citrine.TAG, "${targetFile.name} not sent")
-            call.respond(HttpStatusCode.InternalServerError, null)
         }
     }
 
-    private fun startWebClientServer(
+    private fun createManualWebClientServer(
         clientName: String,
         rootUri: Uri,
     ): WebClientServer {
@@ -196,7 +325,56 @@ internal class WebClientHosting(private val context: Context) {
             rootUri = rootUri,
             port = port,
             server = server,
+            kind = WebClientKind.MANUAL,
         )
+    }
+
+    private fun replaceServer(
+        key: String,
+        kind: WebClientKind,
+        label: String,
+        create: () -> WebClientServer,
+    ) {
+        synchronized(registryLock) {
+            val existing = webClientServers[key]
+            if (existing != null && existing.kind != kind) return
+            val clientServer = runCatching(create)
+                .onFailure { e -> Log.w(Citrine.TAG, "Failed to start $label", e) }
+                .getOrNull() ?: return
+            val previous = webClientServers.put(key, clientServer)
+            if (previous != null) {
+                runCatching { previous.server.stop() }
+            }
+            Log.d(Citrine.TAG, "Started $label on port ${clientServer.port}")
+        }
+    }
+
+    private fun stopServerIfKind(
+        key: String,
+        kind: WebClientKind,
+        label: String,
+    ) {
+        synchronized(registryLock) {
+            val existing = webClientServers[key] ?: return
+            if (existing.kind != kind) return
+            if (webClientServers.remove(key, existing)) {
+                runCatching { existing.server.stop() }
+                    .onFailure { e -> Log.w(Citrine.TAG, "Failed to stop $label", e) }
+            }
+        }
+    }
+
+    fun startWebClientServer(name: String, uriString: String) {
+        val key = canonicalWebClientKey(name) ?: return
+        val uri = runCatching { uriString.toUri() }.getOrNull() ?: return
+        replaceServer(key, WebClientKind.MANUAL, "web client '$key'") {
+            createManualWebClientServer(key, uri)
+        }
+    }
+
+    fun stopWebClientServer(name: String) {
+        val key = canonicalWebClientKey(name) ?: return
+        stopServerIfKind(key, WebClientKind.MANUAL, "web client '$key'")
     }
 
     /**
@@ -264,20 +442,22 @@ internal class WebClientHosting(private val context: Context) {
             rootUri = rootDir.toURI().toString().toUri(),
             port = port,
             server = server,
+            kind = WebClientKind.NSITE,
         )
     }
 
     fun startNsiteServer(nsite: NsiteInfo) {
         val dir = File(context.filesDir, "nsites/${nsite.folderName}")
         if (!dir.isDirectory) return
-        val key = "/${nsite.folderName}"
-        webClientServers.remove(key)?.server?.stop()
-        webClientServers[key] = startNsiteServerFor(nsite.folderName, dir)
-        Log.d(Citrine.TAG, "Started nsite '${nsite.folderName}'")
+        val key = "/${nsite.folderName.lowercase()}"
+        replaceServer(key, WebClientKind.NSITE, "nsite '${nsite.folderName}'") {
+            startNsiteServerFor(nsite.folderName, dir)
+        }
     }
 
     fun stopNsiteServer(folderName: String) {
-        webClientServers.remove("/$folderName")?.server?.stop()
+        val key = "/${folderName.lowercase()}"
+        stopServerIfKind(key, WebClientKind.NSITE, "nsite '$folderName'")
     }
 
     @Suppress("NoComments")
@@ -310,8 +490,8 @@ internal class WebClientHosting(private val context: Context) {
         }.execute { response ->
             response.headers.forEach { key, values ->
                 val lowerKey = key.lowercase()
-                // IMPORTANT: Let Ktor manage Transfer-Encoding and Content-Length
-                if (!hopByHopHeaders.contains(lowerKey)) {
+                // IMPORTANT: Let Ktor manage Transfer-Encoding, Content-Length, and Content-Type
+                if (!excludedResponseHeaders.contains(lowerKey)) {
                     values.forEach { call.response.headers.append(key, it) }
                 }
             }
@@ -327,28 +507,11 @@ internal class WebClientHosting(private val context: Context) {
 
     fun startWebClients() {
         Settings.webClients.forEach { (name, uriString) ->
-            val uri = uriString.toUri()
-            val clientServer = startWebClientServer(name, uri)
-            webClientServers[name] = clientServer
-
-            Log.d(
-                Citrine.TAG,
-                "Started web client '$name' on port ${clientServer.port}",
-            )
+            startWebClientServer(name, uriString)
         }
 
         Settings.nsites.forEach { nsite ->
-            val dir = File(context.filesDir, "nsites/${nsite.folderName}")
-            if (dir.isDirectory) {
-                val key = "/${nsite.folderName}"
-                val clientServer = startNsiteServerFor(nsite.folderName, dir)
-                webClientServers[key] = clientServer
-
-                Log.d(
-                    Citrine.TAG,
-                    "Started nsite '${nsite.folderName}' on port ${clientServer.port}",
-                )
-            }
+            startNsiteServer(nsite)
         }
     }
 }
