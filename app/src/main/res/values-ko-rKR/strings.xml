@@ -291,4 +291,17 @@
     <string name="relay_owner_not_configured">릴레이 소유자가 설정되지 않았습니다</string>
     <string name="relay_owner_login_description">외부 서명 앱으로 로그인하여 릴레이 소유자를 설정하세요. 소유자의 키는 NIP-29 그룹 메타데이터에 서명하는 릴레이 ID가 됩니다. 소유자가 없으면 릴레이는 자체 생성한 키로 서명합니다.</string>
     <string name="storage_permission_required">폴더를 선택하려면 저장소 권한이 필요합니다</string>
+    <string name="backup_folder">백업 폴더</string>
+    <string name="change_folder">폴더 변경</string>
+    <string name="backup_frequency">백업 주기</string>
+    <string name="backup_frequency_description">데이터베이스를 자동으로 백업하는 주기</string>
+    <string name="backup_interval_daily">매일</string>
+    <string name="backup_interval_weekly">매주</string>
+    <string name="backup_interval_monthly">매월</string>
+    <string name="delete_old_backups">오래된 백업 삭제</string>
+    <string name="delete_old_backups_description">선택한 폴더에서 오래된 Citrine 백업 파일을 자동으로 제거합니다</string>
+    <string name="backups_to_keep">보관할 백업 수</string>
+    <string name="backups_to_keep_description">보관할 최신 백업 파일 수(최소 1)</string>
+    <string name="invalid_backups_to_keep">보관할 백업 수를 올바르게 입력하세요(최소 1)</string>
+    <string name="backup_folder_required">먼저 백업 폴더를 선택하세요</string>
 </resources>

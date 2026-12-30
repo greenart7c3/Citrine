@@ -291,4 +291,17 @@
     <string name="relay_owner_not_configured">Nessun proprietario del relay configurato</string>
     <string name="relay_owner_login_description">Accedi con un firmatario esterno per impostare il proprietario del relay. La chiave del proprietario diventa l\'identità del relay che firma i metadati dei gruppi NIP-29; senza un proprietario, il relay firma con una propria chiave generata.</string>
     <string name="storage_permission_required">L\'autorizzazione di archiviazione è necessaria per selezionare una cartella</string>
+    <string name="backup_folder">Cartella di backup</string>
+    <string name="change_folder">Cambia cartella</string>
+    <string name="backup_frequency">Frequenza di backup</string>
+    <string name="backup_frequency_description">Ogni quanto eseguire automaticamente il backup del database</string>
+    <string name="backup_interval_daily">Giornaliera</string>
+    <string name="backup_interval_weekly">Settimanale</string>
+    <string name="backup_interval_monthly">Mensile</string>
+    <string name="delete_old_backups">Elimina vecchi backup</string>
+    <string name="delete_old_backups_description">Rimuovi automaticamente i file di backup Citrine più vecchi dalla cartella selezionata</string>
+    <string name="backups_to_keep">Backup da conservare</string>
+    <string name="backups_to_keep_description">Numero di file di backup più recenti da conservare (minimo 1)</string>
+    <string name="invalid_backups_to_keep">Inserisci un numero valido di backup da conservare (almeno 1)</string>
+    <string name="backup_folder_required">Seleziona prima una cartella di backup</string>
 </resources>

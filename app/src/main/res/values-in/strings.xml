@@ -291,4 +291,17 @@
     <string name="relay_owner_not_configured">Pemilik relay belum dikonfigurasi</string>
     <string name="relay_owner_login_description">Masuk dengan penanda tangan eksternal untuk mengatur pemilik relay. Kunci pemilik menjadi identitas relay yang menandatangani metadata grup NIP-29; tanpa pemilik, relay menandatangani dengan kunci yang dibuatnya sendiri.</string>
     <string name="storage_permission_required">Izin penyimpanan diperlukan untuk memilih folder</string>
+    <string name="backup_folder">Folder cadangan</string>
+    <string name="change_folder">Ubah folder</string>
+    <string name="backup_frequency">Frekuensi pencadangan</string>
+    <string name="backup_frequency_description">Seberapa sering mencadangkan database secara otomatis</string>
+    <string name="backup_interval_daily">Harian</string>
+    <string name="backup_interval_weekly">Mingguan</string>
+    <string name="backup_interval_monthly">Bulanan</string>
+    <string name="delete_old_backups">Hapus cadangan lama</string>
+    <string name="delete_old_backups_description">Hapus otomatis file cadangan Citrine yang lebih lama dari folder yang dipilih</string>
+    <string name="backups_to_keep">Cadangan yang disimpan</string>
+    <string name="backups_to_keep_description">Jumlah file cadangan terbaru yang disimpan (minimal 1)</string>
+    <string name="invalid_backups_to_keep">Masukkan jumlah cadangan yang valid untuk disimpan (minimal 1)</string>
+    <string name="backup_folder_required">Pilih folder cadangan terlebih dahulu</string>
 </resources>

@@ -1,10 +1,13 @@
 package com.greenart7c3.citrine.server
 
+import androidx.annotation.StringRes
 import com.fasterxml.jackson.module.kotlin.readValue
 import com.greenart7c3.citrine.R
 import com.greenart7c3.citrine.json.JacksonMapper
+import com.vitorpamplona.quartz.utils.TimeUtils
 
 const val DEFAULT_MAX_EVENT_SIZE = 1_048_576
+const val DEFAULT_AUTO_BACKUP_KEEP_COUNT = 5
 
 object Settings {
     /**
@@ -66,6 +69,9 @@ object Settings {
     var maxEventSize: Int = DEFAULT_MAX_EVENT_SIZE
     var autoBackup = false
     var autoBackupFolder = ""
+    var autoBackupInterval: BackupInterval = BackupInterval.WEEKLY
+    var autoBackupDeleteOldFiles = true
+    var autoBackupKeepCount: Int = DEFAULT_AUTO_BACKUP_KEEP_COUNT
 
     /**
      * Amber (NIP-55) signer package that holds the relay owner's key. Set together with
@@ -219,6 +225,9 @@ object Settings {
         maxEventSize = DEFAULT_MAX_EVENT_SIZE
         autoBackup = false
         autoBackupFolder = ""
+        autoBackupInterval = BackupInterval.WEEKLY
+        autoBackupDeleteOldFiles = true
+        autoBackupKeepCount = DEFAULT_AUTO_BACKUP_KEEP_COUNT
         relaySignerPackageName = ""
         sendMuteResponse = false
         listenToPokeyBroadcasts = false
@@ -235,6 +244,11 @@ object Settings {
         bannedPubKeys = java.util.concurrent.ConcurrentHashMap()
         bannedEventIds = java.util.concurrent.ConcurrentHashMap()
         blockedIps = java.util.concurrent.ConcurrentHashMap()
+        resetAggregatorDefaults()
+        showEventGraph = true
+    }
+
+    private fun resetAggregatorDefaults() {
         relayAggregatorEnabled = false
         aggregatorPubkey = ""
         relayAggregatorKinds = DEFAULT_AGGREGATOR_KINDS
@@ -250,7 +264,6 @@ object Settings {
         duplicateTagsCleaned = false
         aggregatorSignerPubkey = ""
         aggregatorSignerPackageName = ""
-        showEventGraph = true
     }
 
     fun webClientFromJson(json: String): MutableMap<String, String> = concurrentMapFromJson(json)
@@ -310,4 +323,13 @@ enum class OlderThanType(val screenCode: Int, val resourceId: Int) {
     WEEK(2, R.string.one_week),
     MONTH(3, R.string.one_month),
     YEAR(4, R.string.one_year),
+}
+
+enum class BackupInterval(
+    val intervalSeconds: Long,
+    @StringRes val labelRes: Int,
+) {
+    DAILY(TimeUtils.ONE_DAY.toLong(), R.string.backup_interval_daily),
+    WEEKLY(TimeUtils.ONE_WEEK.toLong(), R.string.backup_interval_weekly),
+    MONTHLY(TimeUtils.ONE_MONTH.toLong(), R.string.backup_interval_monthly),
 }

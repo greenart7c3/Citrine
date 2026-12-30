@@ -291,4 +291,17 @@
     <string name="relay_owner_not_configured">リレー所有者が設定されていません</string>
     <string name="relay_owner_login_description">外部署名アプリでログインしてリレー所有者を設定します。所有者の鍵は NIP-29 グループのメタデータに署名するリレーの ID になります。所有者がいない場合、リレーは自身で生成した鍵で署名します。</string>
     <string name="storage_permission_required">フォルダを選択するにはストレージの権限が必要です</string>
+    <string name="backup_folder">バックアップフォルダ</string>
+    <string name="change_folder">フォルダを変更</string>
+    <string name="backup_frequency">バックアップ頻度</string>
+    <string name="backup_frequency_description">データベースを自動バックアップする頻度</string>
+    <string name="backup_interval_daily">毎日</string>
+    <string name="backup_interval_weekly">毎週</string>
+    <string name="backup_interval_monthly">毎月</string>
+    <string name="delete_old_backups">古いバックアップを削除</string>
+    <string name="delete_old_backups_description">選択したフォルダ内の古い Citrine バックアップファイルを自動的に削除します</string>
+    <string name="backups_to_keep">保持するバックアップ数</string>
+    <string name="backups_to_keep_description">保持する最新のバックアップファイル数（最小 1）</string>
+    <string name="invalid_backups_to_keep">保持するバックアップ数に有効な数値を入力してください（1 以上）</string>
+    <string name="backup_folder_required">先にバックアップフォルダを選択してください</string>
 </resources>

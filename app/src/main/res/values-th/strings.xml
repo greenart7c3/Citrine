@@ -291,4 +291,17 @@
     <string name="relay_owner_not_configured">ยังไม่ได้กำหนดเจ้าของรีเลย์</string>
     <string name="relay_owner_login_description">เข้าสู่ระบบด้วยแอปลงนามภายนอกเพื่อกำหนดเจ้าของรีเลย์ คีย์ของเจ้าของจะกลายเป็นตัวตนของรีเลย์ที่ใช้ลงนามเมทาดาทากลุ่ม NIP-29 หากไม่มีเจ้าของ รีเลย์จะลงนามด้วยคีย์ที่สร้างขึ้นเอง</string>
     <string name="storage_permission_required">จำเป็นต้องได้รับสิทธิ์พื้นที่จัดเก็บข้อมูลเพื่อเลือกโฟลเดอร์</string>
+    <string name="backup_folder">โฟลเดอร์สำรองข้อมูล</string>
+    <string name="change_folder">เปลี่ยนโฟลเดอร์</string>
+    <string name="backup_frequency">ความถี่ในการสำรองข้อมูล</string>
+    <string name="backup_frequency_description">ความถี่ในการสำรองฐานข้อมูลโดยอัตโนมัติ</string>
+    <string name="backup_interval_daily">ทุกวัน</string>
+    <string name="backup_interval_weekly">ทุกสัปดาห์</string>
+    <string name="backup_interval_monthly">ทุกเดือน</string>
+    <string name="delete_old_backups">ลบไฟล์สำรองข้อมูลเก่า</string>
+    <string name="delete_old_backups_description">ลบไฟล์สำรองข้อมูล Citrine ที่เก่ากว่าออกจากโฟลเดอร์ที่เลือกโดยอัตโนมัติ</string>
+    <string name="backups_to_keep">จำนวนไฟล์สำรองที่เก็บไว้</string>
+    <string name="backups_to_keep_description">จำนวนไฟล์สำรองข้อมูลล่าสุดที่จะเก็บไว้ (อย่างน้อย 1)</string>
+    <string name="invalid_backups_to_keep">ป้อนจำนวนไฟล์สำรองข้อมูลที่ถูกต้อง (อย่างน้อย 1)</string>
+    <string name="backup_folder_required">เลือกโฟลเดอร์สำรองข้อมูลก่อน</string>
 </resources>

@@ -291,4 +291,17 @@
     <string name="relay_owner_not_configured">未配置中继所有者</string>
     <string name="relay_owner_login_description">使用外部签名器登录以设置中继所有者。所有者的密钥将成为签署 NIP-29 群组元数据的中继身份；没有所有者时，中继使用自己生成的密钥签名。</string>
     <string name="storage_permission_required">选择文件夹需要存储权限</string>
+    <string name="backup_folder">备份文件夹</string>
+    <string name="change_folder">更改文件夹</string>
+    <string name="backup_frequency">备份频率</string>
+    <string name="backup_frequency_description">自动备份数据库的频率</string>
+    <string name="backup_interval_daily">每天</string>
+    <string name="backup_interval_weekly">每周</string>
+    <string name="backup_interval_monthly">每月</string>
+    <string name="delete_old_backups">删除旧备份</string>
+    <string name="delete_old_backups_description">自动删除所选文件夹中较旧的 Citrine 备份文件</string>
+    <string name="backups_to_keep">保留的备份数量</string>
+    <string name="backups_to_keep_description">保留最近备份文件的数量（最少 1 个）</string>
+    <string name="invalid_backups_to_keep">请输入有效的保留备份数量（至少为 1）</string>
+    <string name="backup_folder_required">请先选择备份文件夹</string>
 </resources>

@@ -9,7 +9,9 @@ import com.greenart7c3.citrine.Citrine
 import com.greenart7c3.citrine.database.AppDatabase
 import com.greenart7c3.citrine.database.toEvent
 import com.greenart7c3.citrine.logs.Log
+import com.greenart7c3.citrine.server.DEFAULT_AUTO_BACKUP_KEEP_COUNT
 import com.greenart7c3.citrine.server.EventRepository
+import java.io.Writer
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -23,6 +25,35 @@ private val CITRINE_BACKUP_FILE_REGEX = Regex("^citrine-\\d+\\.jsonl$")
 object ExportDatabaseUtils {
     internal fun isCitrineBackupFileName(name: String?): Boolean = name != null && CITRINE_BACKUP_FILE_REGEX.matches(name)
 
+    internal fun parseBackupTimestamp(name: String?): Long? {
+        if (name == null || !CITRINE_BACKUP_FILE_REGEX.matches(name)) return null
+        return name.removePrefix("citrine-").removeSuffix(".jsonl").toLongOrNull()
+    }
+
+    internal fun <T> selectBackupsToDelete(
+        files: List<T>,
+        currentFileName: String,
+        keepCount: Int,
+        isFile: (T) -> Boolean,
+        nameOf: (T) -> String?,
+        lastModifiedOf: (T) -> Long,
+    ): List<T> {
+        val previousToKeep = (keepCount - 1).coerceAtLeast(0)
+        return files
+            .filter { candidate ->
+                val name = nameOf(candidate)
+                isFile(candidate) && isCitrineBackupFileName(name) && name != currentFileName
+            }
+            .sortedWith(
+                compareByDescending<T> { candidate ->
+                    parseBackupTimestamp(nameOf(candidate)) ?: lastModifiedOf(candidate)
+                }
+                    .thenByDescending { lastModifiedOf(it) }
+                    .thenByDescending { nameOf(it).orEmpty() },
+            )
+            .drop(previousToKeep)
+    }
+
     /**
      * Writes every event to a new JSONL file in [folder]. Events are read in keyset pages over
      * the primary key, with tags attached in bounded chunks by the same helper the REQ path uses;
@@ -34,6 +65,7 @@ object ExportDatabaseUtils {
         context: Context,
         folder: DocumentFile,
         deleteOldFiles: Boolean = false,
+        keepCount: Int = DEFAULT_AUTO_BACKUP_KEEP_COUNT,
         onProgress: (String) -> Unit,
     ) = withContext(Dispatchers.IO) {
         val dao = database.eventDao()
@@ -46,37 +78,60 @@ object ExportDatabaseUtils {
                 mode = CreateMode.CREATE_NEW,
             )
             val op = file?.openOutputStream(context)
-            op?.writer()?.use { writer ->
-                var exported = 0
-                var lastId = ""
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val page = dao.getEventRowsAfter(lastId, EXPORT_PAGE_SIZE)
-                    if (page.isEmpty()) break
-                    EventRepository.emitWithTags(database, page) { batch ->
-                        for (event in batch) {
-                            writer.write(event.toEvent().toJson())
-                            writer.write("\n")
-                        }
-                    }
-                    exported += page.size
-                    lastId = page.last().id
-                    onProgress("Exported $exported/$total")
+            op?.let { stream ->
+                stream.writer().use { writer ->
+                    writeAllEvents(database, total, writer, onProgress)
                 }
                 if (deleteOldFiles) {
-                    Log.d(Citrine.TAG, "Deleting old backups")
-                    val filesToDelete = folder.listFiles()
-                        .filter { it.isFile && isCitrineBackupFileName(it.name) && it.name != fileName }
-                        .sortedByDescending { it.lastModified() }
-                        .drop(5)
-
-                    filesToDelete.forEach { oldBackup ->
-                        oldBackup.delete()
-                    }
+                    deleteOldBackups(folder, file.name ?: fileName, keepCount)
                 }
                 delay(1000)
                 onProgress("Backup complete")
             }
+        }
+    }
+
+    private suspend fun writeAllEvents(
+        database: AppDatabase,
+        total: Int,
+        writer: Writer,
+        onProgress: (String) -> Unit,
+    ) {
+        val dao = database.eventDao()
+        var exported = 0
+        var lastId = ""
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val page = dao.getEventRowsAfter(lastId, EXPORT_PAGE_SIZE)
+            if (page.isEmpty()) break
+            EventRepository.emitWithTags(database, page) { batch ->
+                for (event in batch) {
+                    writer.write(event.toEvent().toJson())
+                    writer.write("\n")
+                }
+            }
+            exported += page.size
+            lastId = page.last().id
+            onProgress("Exported $exported/$total")
+        }
+    }
+
+    private fun deleteOldBackups(
+        folder: DocumentFile,
+        currentFileName: String,
+        keepCount: Int,
+    ) {
+        Log.d(Citrine.TAG, "Deleting old backups")
+        val filesToDelete = selectBackupsToDelete(
+            files = folder.listFiles().toList(),
+            currentFileName = currentFileName,
+            keepCount = keepCount,
+            isFile = { it.isFile },
+            nameOf = { it.name },
+            lastModifiedOf = { it.lastModified() },
+        )
+        filesToDelete.forEach { oldBackup ->
+            oldBackup.delete()
         }
     }
 }

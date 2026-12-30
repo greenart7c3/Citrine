@@ -290,4 +290,17 @@
     <string name="relay_owner_not_configured">No relay owner configured</string>
     <string name="relay_owner_login_description">Login with an external signer to set the relay owner. The owner\'s key becomes the relay identity that signs NIP-29 group metadata; without an owner, the relay signs with its own generated key.</string>
     <string name="storage_permission_required">Storage permission is required to select a folder</string>
+    <string name="backup_folder">Backup folder</string>
+    <string name="change_folder">Change folder</string>
+    <string name="backup_frequency">Backup frequency</string>
+    <string name="backup_frequency_description">How often to automatically back up the database</string>
+    <string name="backup_interval_daily">Daily</string>
+    <string name="backup_interval_weekly">Weekly</string>
+    <string name="backup_interval_monthly">Monthly</string>
+    <string name="delete_old_backups">Delete old backups</string>
+    <string name="delete_old_backups_description">Automatically remove older Citrine backup files from the selected folder</string>
+    <string name="backups_to_keep">Backups to keep</string>
+    <string name="backups_to_keep_description">Number of most recent backup files to keep (minimum 1)</string>
+    <string name="invalid_backups_to_keep">Enter a valid number of backups to keep (at least 1)</string>
+    <string name="backup_folder_required">Select a backup folder first</string>
 </resources>

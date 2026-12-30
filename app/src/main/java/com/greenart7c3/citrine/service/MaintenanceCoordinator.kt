@@ -2,7 +2,6 @@ package com.greenart7c3.citrine.service
 
 import com.greenart7c3.citrine.Citrine
 import com.greenart7c3.citrine.database.AppDatabase
-import com.vitorpamplona.quartz.utils.TimeUtils
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +38,7 @@ internal class MaintenanceCoordinator(
                 if (ranCleanup && runAgeRetention) {
                     lastAgeRetentionMs = nowMs
                 }
-                if (ranCleanup && isAutoBackupDue(TimeUtils.oneWeekAgo()) && isBackupIdle()) {
+                if (ranCleanup && isAutoBackupDue(nowMs / 1000L) && isBackupIdle()) {
                     startAutoBackup(database)
                 }
             } finally {

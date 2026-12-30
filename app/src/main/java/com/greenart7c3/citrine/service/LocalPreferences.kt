@@ -3,6 +3,8 @@ package com.greenart7c3.citrine.service
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import com.greenart7c3.citrine.server.BackupInterval
+import com.greenart7c3.citrine.server.DEFAULT_AUTO_BACKUP_KEEP_COUNT
 import com.greenart7c3.citrine.server.DEFAULT_MAX_EVENT_SIZE
 import com.greenart7c3.citrine.server.OlderThan
 import com.greenart7c3.citrine.server.RelayHostValidator
@@ -34,6 +36,9 @@ object PrefKeys {
     const val MAX_EVENT_SIZE = "max_event_size"
     const val AUTO_BACKUP = "auto_backup"
     const val AUTO_BACKUP_FOLDER = "auto_backup_folder"
+    const val AUTO_BACKUP_INTERVAL = "auto_backup_interval"
+    const val AUTO_BACKUP_DELETE_OLD_FILES = "auto_backup_delete_old_files"
+    const val AUTO_BACKUP_KEEP_COUNT = "auto_backup_keep_count"
     const val SEND_MUTE_RESPONSE = "send_mute_response"
     const val LISTEN_TO_POKEY_BROADCASTS = "listen_to_pokey_broadcasts"
     const val START_ON_BOOT = "start_on_boot"
@@ -106,6 +111,7 @@ object LocalPreferences {
             encryptedPreferences(context).edit {
                 apply {
                     putRelaySettings(settings)
+                    putBackupSettings(settings)
                     putServiceSettings(settings)
                     putModerationLists(settings)
                     putAggregatorSettings(settings)
@@ -138,16 +144,22 @@ object LocalPreferences {
         putString(PrefKeys.RELAY_DESCRIPTION, settings.description)
         putString(PrefKeys.RELAY_ICON, settings.relayIcon)
         putInt(PrefKeys.MAX_EVENT_SIZE, settings.maxEventSize)
+        putString(PrefKeys.RELAY_SIGNER_PACKAGE_NAME, settings.relaySignerPackageName)
+    }
+
+    internal fun SharedPreferences.Editor.putBackupSettings(settings: Settings) {
         putBoolean(PrefKeys.AUTO_BACKUP, settings.autoBackup)
         putString(PrefKeys.AUTO_BACKUP_FOLDER, settings.autoBackupFolder)
-        putString(PrefKeys.RELAY_SIGNER_PACKAGE_NAME, settings.relaySignerPackageName)
+        putLong(PrefKeys.LAST_BACKUP, settings.lastBackup)
+        putString(PrefKeys.AUTO_BACKUP_INTERVAL, settings.autoBackupInterval.name)
+        putBoolean(PrefKeys.AUTO_BACKUP_DELETE_OLD_FILES, settings.autoBackupDeleteOldFiles)
+        putInt(PrefKeys.AUTO_BACKUP_KEEP_COUNT, settings.autoBackupKeepCount)
     }
 
     private fun SharedPreferences.Editor.putServiceSettings(settings: Settings) {
         putBoolean(PrefKeys.SEND_MUTE_RESPONSE, settings.sendMuteResponse)
         putBoolean(PrefKeys.LISTEN_TO_POKEY_BROADCASTS, settings.listenToPokeyBroadcasts)
         putBoolean(PrefKeys.START_ON_BOOT, settings.startOnBoot)
-        putLong(PrefKeys.LAST_BACKUP, settings.lastBackup)
         putBoolean(PrefKeys.USE_PROXY, settings.useProxy)
         putBoolean(PrefKeys.PROXY_ALL_URLS, settings.proxyAllUrls)
         putBoolean(PrefKeys.USE_TOR, settings.useTor)
@@ -212,6 +224,7 @@ object LocalPreferences {
             val prefs = encryptedPreferences(context)
             readRelaySettings(prefs)
             readRelayInfo(prefs)
+            readBackupSettings(prefs)
             readServiceSettings(prefs)
             readModerationLists(prefs)
             readAggregatorSettings(prefs)
@@ -245,16 +258,27 @@ object LocalPreferences {
         Settings.description = prefs.getString(PrefKeys.RELAY_DESCRIPTION, "A Nostr relay in your phone") ?: "A Nostr relay in your phone"
         Settings.relayIcon = prefs.getString(PrefKeys.RELAY_ICON, "https://github.com/greenart7c3/Citrine/blob/main/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png?raw=true") ?: "https://github.com/greenart7c3/Citrine/blob/main/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png?raw=true"
         Settings.maxEventSize = prefs.getInt(PrefKeys.MAX_EVENT_SIZE, DEFAULT_MAX_EVENT_SIZE)
+        Settings.relaySignerPackageName = prefs.getString(PrefKeys.RELAY_SIGNER_PACKAGE_NAME, "") ?: ""
+    }
+
+    internal fun readBackupSettings(prefs: SharedPreferences) {
         Settings.autoBackup = prefs.getBoolean(PrefKeys.AUTO_BACKUP, false)
         Settings.autoBackupFolder = prefs.getString(PrefKeys.AUTO_BACKUP_FOLDER, "") ?: ""
-        Settings.relaySignerPackageName = prefs.getString(PrefKeys.RELAY_SIGNER_PACKAGE_NAME, "") ?: ""
+        Settings.lastBackup = prefs.getLong(PrefKeys.LAST_BACKUP, 0L)
+        val rawInterval = prefs.getString(PrefKeys.AUTO_BACKUP_INTERVAL, null)
+        Settings.autoBackupInterval = BackupInterval.entries.firstOrNull { it.name == rawInterval }
+            ?: BackupInterval.WEEKLY
+        Settings.autoBackupDeleteOldFiles = prefs.getBoolean(PrefKeys.AUTO_BACKUP_DELETE_OLD_FILES, true)
+        Settings.autoBackupKeepCount = prefs.getInt(
+            PrefKeys.AUTO_BACKUP_KEEP_COUNT,
+            DEFAULT_AUTO_BACKUP_KEEP_COUNT,
+        ).coerceAtLeast(1)
     }
 
     private fun readServiceSettings(prefs: SharedPreferences) {
         Settings.sendMuteResponse = prefs.getBoolean(PrefKeys.SEND_MUTE_RESPONSE, false)
         Settings.listenToPokeyBroadcasts = prefs.getBoolean(PrefKeys.LISTEN_TO_POKEY_BROADCASTS, false)
         Settings.startOnBoot = prefs.getBoolean(PrefKeys.START_ON_BOOT, true)
-        Settings.lastBackup = prefs.getLong(PrefKeys.LAST_BACKUP, 0)
         Settings.useProxy = prefs.getBoolean(PrefKeys.USE_PROXY, false)
         Settings.proxyAllUrls = prefs.getBoolean(PrefKeys.PROXY_ALL_URLS, Settings.useProxy)
         Settings.useTor = prefs.getBoolean(PrefKeys.USE_TOR, false)

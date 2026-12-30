@@ -291,4 +291,17 @@
     <string name="relay_owner_not_configured">Röle sahibi yapılandırılmadı</string>
     <string name="relay_owner_login_description">Röle sahibini belirlemek için harici bir imzalayıcıyla giriş yapın. Sahibin anahtarı, NIP-29 grup meta verilerini imzalayan röle kimliği olur; sahip yoksa röle kendi oluşturduğu anahtarla imzalar.</string>
     <string name="storage_permission_required">Bir klasör seçmek için depolama izni gerekiyor</string>
+    <string name="backup_folder">Yedekleme klasörü</string>
+    <string name="change_folder">Klasörü değiştir</string>
+    <string name="backup_frequency">Yedekleme sıklığı</string>
+    <string name="backup_frequency_description">Veritabanının ne sıklıkla otomatik olarak yedekleneceği</string>
+    <string name="backup_interval_daily">Günlük</string>
+    <string name="backup_interval_weekly">Haftalık</string>
+    <string name="backup_interval_monthly">Aylık</string>
+    <string name="delete_old_backups">Eski yedekleri sil</string>
+    <string name="delete_old_backups_description">Seçilen klasördeki eski Citrine yedek dosyalarını otomatik olarak kaldır</string>
+    <string name="backups_to_keep">Saklanacak yedek sayısı</string>
+    <string name="backups_to_keep_description">Saklanacak en son yedek dosyalarının sayısı (en az 1)</string>
+    <string name="invalid_backups_to_keep">Saklanacak geçerli bir yedek sayısı girin (en az 1)</string>
+    <string name="backup_folder_required">Önce bir yedekleme klasörü seçin</string>
 </resources>

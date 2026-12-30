@@ -291,4 +291,17 @@
     <string name="relay_owner_not_configured">Aucun propriétaire du relais configuré</string>
     <string name="relay_owner_login_description">Connectez-vous avec un signataire externe pour définir le propriétaire du relais. La clé du propriétaire devient l\'identité du relais qui signe les métadonnées des groupes NIP-29 ; sans propriétaire, le relais signe avec sa propre clé générée.</string>
     <string name="storage_permission_required">L\'autorisation de stockage est requise pour sélectionner un dossier</string>
+    <string name="backup_folder">Dossier de sauvegarde</string>
+    <string name="change_folder">Changer de dossier</string>
+    <string name="backup_frequency">Fréquence de sauvegarde</string>
+    <string name="backup_frequency_description">Fréquence de sauvegarde automatique de la base de données</string>
+    <string name="backup_interval_daily">Quotidienne</string>
+    <string name="backup_interval_weekly">Hebdomadaire</string>
+    <string name="backup_interval_monthly">Mensuelle</string>
+    <string name="delete_old_backups">Supprimer les anciennes sauvegardes</string>
+    <string name="delete_old_backups_description">Supprimer automatiquement les anciens fichiers de sauvegarde Citrine du dossier sélectionné</string>
+    <string name="backups_to_keep">Sauvegardes à conserver</string>
+    <string name="backups_to_keep_description">Nombre de fichiers de sauvegarde les plus récents à conserver (minimum 1)</string>
+    <string name="invalid_backups_to_keep">Saisissez un nombre valide de sauvegardes à conserver (au moins 1)</string>
+    <string name="backup_folder_required">Sélectionnez d\'abord un dossier de sauvegarde</string>
 </resources>

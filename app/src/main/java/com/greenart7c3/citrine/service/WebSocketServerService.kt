@@ -168,7 +168,14 @@ class WebSocketServerService : Service() {
 
     private fun isBackupIdle(): Boolean = Citrine.job == null || Citrine.job?.isCompleted == true
 
-    private fun isAutoBackupDue(oneWeekAgo: Long): Boolean = Settings.autoBackup && Settings.autoBackupFolder.isNotBlank() && Settings.lastBackup < oneWeekAgo && !Citrine.isImportingEvents
+    private fun isAutoBackupDue(nowSeconds: Long): Boolean = BackupSchedule.isDue(
+        autoBackupEnabled = Settings.autoBackup,
+        autoBackupFolder = Settings.autoBackupFolder,
+        lastBackupSeconds = Settings.lastBackup,
+        interval = Settings.autoBackupInterval,
+        nowSeconds = nowSeconds,
+        isImportingEvents = Citrine.isImportingEvents,
+    )
 
     private fun scheduleLogTrim() {
         citrine.applicationScope.launch {
@@ -198,7 +205,8 @@ class WebSocketServerService : Service() {
                         database = database,
                         context = this@WebSocketServerService,
                         folder = it,
-                        deleteOldFiles = true,
+                        deleteOldFiles = Settings.autoBackupDeleteOldFiles,
+                        keepCount = Settings.autoBackupKeepCount,
                         onProgress = { progress -> showBackupProgress(progress) },
                     )
                 }

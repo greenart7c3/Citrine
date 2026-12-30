@@ -291,4 +291,17 @@
     <string name="relay_owner_not_configured">Владелец ретранслятора не настроен</string>
     <string name="relay_owner_login_description">Войдите через внешний подписант, чтобы назначить владельца ретранслятора. Ключ владельца становится идентификатором ретранслятора, которым подписываются метаданные групп NIP-29; без владельца ретранслятор подписывает собственным сгенерированным ключом.</string>
     <string name="storage_permission_required">Для выбора папки требуется разрешение на доступ к хранилищу</string>
+    <string name="backup_folder">Папка резервных копий</string>
+    <string name="change_folder">Изменить папку</string>
+    <string name="backup_frequency">Частота резервного копирования</string>
+    <string name="backup_frequency_description">Как часто автоматически создавать резервную копию базы данных</string>
+    <string name="backup_interval_daily">Ежедневно</string>
+    <string name="backup_interval_weekly">Еженедельно</string>
+    <string name="backup_interval_monthly">Ежемесячно</string>
+    <string name="delete_old_backups">Удалять старые резервные копии</string>
+    <string name="delete_old_backups_description">Автоматически удалять старые файлы резервных копий Citrine из выбранной папки</string>
+    <string name="backups_to_keep">Хранить резервных копий</string>
+    <string name="backups_to_keep_description">Количество последних файлов резервных копий для хранения (минимум 1)</string>
+    <string name="invalid_backups_to_keep">Введите корректное количество резервных копий (не менее 1)</string>
+    <string name="backup_folder_required">Сначала выберите папку для резервных копий</string>
 </resources>

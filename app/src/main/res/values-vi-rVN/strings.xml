@@ -291,4 +291,17 @@
     <string name="relay_owner_not_configured">Chưa cấu hình chủ relay</string>
     <string name="relay_owner_login_description">Đăng nhập bằng ứng dụng ký bên ngoài để đặt chủ relay. Khóa của chủ sẽ trở thành danh tính relay dùng để ký siêu dữ liệu nhóm NIP-29; nếu không có chủ, relay sẽ ký bằng khóa do chính nó tạo ra.</string>
     <string name="storage_permission_required">Cần cấp quyền bộ nhớ để chọn thư mục</string>
+    <string name="backup_folder">Thư mục sao lưu</string>
+    <string name="change_folder">Đổi thư mục</string>
+    <string name="backup_frequency">Tần suất sao lưu</string>
+    <string name="backup_frequency_description">Tần suất tự động sao lưu cơ sở dữ liệu</string>
+    <string name="backup_interval_daily">Hàng ngày</string>
+    <string name="backup_interval_weekly">Hàng tuần</string>
+    <string name="backup_interval_monthly">Hàng tháng</string>
+    <string name="delete_old_backups">Xóa bản sao lưu cũ</string>
+    <string name="delete_old_backups_description">Tự động xóa các tệp sao lưu Citrine cũ hơn khỏi thư mục đã chọn</string>
+    <string name="backups_to_keep">Số bản sao lưu giữ lại</string>
+    <string name="backups_to_keep_description">Số tệp sao lưu gần nhất được giữ lại (tối thiểu 1)</string>
+    <string name="invalid_backups_to_keep">Nhập số bản sao lưu hợp lệ cần giữ lại (ít nhất 1)</string>
+    <string name="backup_folder_required">Hãy chọn thư mục sao lưu trước</string>
 </resources>

@@ -291,4 +291,17 @@
     <string name="relay_owner_not_configured">Kein Relay-Betreiber konfiguriert</string>
     <string name="relay_owner_login_description">Melde dich mit einem externen Signierer an, um den Relay-Betreiber festzulegen. Der Schlüssel des Betreibers wird zur Relay-Identität, die NIP-29-Gruppenmetadaten signiert; ohne Betreiber signiert das Relay mit einem eigenen generierten Schlüssel.</string>
     <string name="storage_permission_required">Speicherberechtigung ist erforderlich, um einen Ordner auszuwählen</string>
+    <string name="backup_folder">Backup-Ordner</string>
+    <string name="change_folder">Ordner ändern</string>
+    <string name="backup_frequency">Backup-Häufigkeit</string>
+    <string name="backup_frequency_description">Wie oft die Datenbank automatisch gesichert wird</string>
+    <string name="backup_interval_daily">Täglich</string>
+    <string name="backup_interval_weekly">Wöchentlich</string>
+    <string name="backup_interval_monthly">Monatlich</string>
+    <string name="delete_old_backups">Alte Backups löschen</string>
+    <string name="delete_old_backups_description">Ältere Citrine-Backup-Dateien automatisch aus dem ausgewählten Ordner entfernen</string>
+    <string name="backups_to_keep">Aufzubewahrende Backups</string>
+    <string name="backups_to_keep_description">Anzahl der neuesten aufzubewahrenden Backup-Dateien (mindestens 1)</string>
+    <string name="invalid_backups_to_keep">Gib eine gültige Anzahl aufzubewahrender Backups ein (mindestens 1)</string>
+    <string name="backup_folder_required">Wähle zuerst einen Backup-Ordner aus</string>
 </resources>

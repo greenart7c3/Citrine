@@ -291,4 +291,17 @@
     <string name="relay_owner_not_configured">Nenhum dono do relay configurado</string>
     <string name="relay_owner_login_description">Entre com um assinador externo para definir o dono do relay. A chave do dono se torna a identidade do relay que assina os metadados de grupos NIP-29; sem um dono, o relay assina com sua própria chave gerada.</string>
     <string name="storage_permission_required">A permissão de armazenamento é necessária para selecionar uma pasta</string>
+    <string name="backup_folder">Pasta de backup</string>
+    <string name="change_folder">Alterar pasta</string>
+    <string name="backup_frequency">Frequência de backup</string>
+    <string name="backup_frequency_description">Com que frequência fazer backup automático do banco de dados</string>
+    <string name="backup_interval_daily">Diária</string>
+    <string name="backup_interval_weekly">Semanal</string>
+    <string name="backup_interval_monthly">Mensal</string>
+    <string name="delete_old_backups">Excluir backups antigos</string>
+    <string name="delete_old_backups_description">Remover automaticamente arquivos de backup antigos do Citrine da pasta selecionada</string>
+    <string name="backups_to_keep">Backups a manter</string>
+    <string name="backups_to_keep_description">Número de arquivos de backup mais recentes a manter (mínimo 1)</string>
+    <string name="invalid_backups_to_keep">Informe um número válido de backups a manter (pelo menos 1)</string>
+    <string name="backup_folder_required">Selecione uma pasta de backup primeiro</string>
 </resources>
